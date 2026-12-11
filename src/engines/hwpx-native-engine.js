@@ -46,9 +46,6 @@
     return rows.length ? { type: 'table', rows } : null;
   }
 
-  /**
-   * .hwpx 바이너리(ArrayBuffer/Uint8Array)를 파싱해 에디터 호환 blocks + html 반환
-   */
   async function parseHwpx(arrayBuffer) {
     if (!globalScope.JSZip) {
       throw new Error('JSZip 라이브러리가 로드되지 않아 HWPX를 열 수 없습니다.');
@@ -75,8 +72,10 @@
       const children = Array.from(root.childNodes);
       for (const node of children) {
         if (getLocalName(node) !== 'p') continue;
+        if (node.getAttribute && node.getAttribute('pageBreak') === '1') {
+          blocks.push({ type: 'pageBreak' });
+        }
 
-        // 문단 내부 표 검사
         const innerNodes = Array.from(node.getElementsByTagName('*'));
         const tblNodes = innerNodes.filter((el) => getLocalName(el) === 'tbl');
         if (tblNodes.length > 0) {
@@ -87,25 +86,20 @@
           continue;
         }
 
-        // 일반 문단 텍스트 추출
         const textParts = innerNodes
           .filter((el) => getLocalName(el) === 't')
           .map((el) => (el.textContent || '').normalize('NFC'));
         const text = textParts.join('').trim();
         if (text) {
-          blocks.push({
-            type: 'paragraph',
-            tag: 'p',
-            text,
-            align: 'left',
-            bold: false,
-            rtl: false
-          });
+          blocks.push({ type: 'paragraph', tag: 'p', text, align: 'left', bold: false, rtl: false });
         }
       }
     }
 
     const html = blocks.map((b) => {
+      if (b.type === 'pageBreak') {
+        return '<div class="docu-page-break" data-block-type="pageBreak" contenteditable="false"><span>--- 쪽 나누기 (Page Break) ---</span></div>';
+      }
       if (b.type === 'table') {
         const rowsHtml = b.rows.map((r, idx) => {
           const cellTag = idx === 0 ? 'th' : 'td';
@@ -119,15 +113,12 @@
     return { blocks, html, sectionCount: sectionKeys.length };
   }
 
-  /**
-   * 블록 배열을 표준 HWPX(OWPML) 패키지로 생성
-   */
   async function buildHwpx(blocks, meta = {}) {
     if (!globalScope.JSZip) {
       throw new Error('JSZip 라이브러리가 로드되지 않아 HWPX를 생성할 수 없습니다.');
     }
 
-    const title = escapeXml(meta.title || '도큐스튜디오 문서');
+    const title = escapeXml(meta.title || '도큐스튜디오 한글 문서');
     const creator = escapeXml(meta.creator || 'DocuStudio');
     const safeBlocks = Array.isArray(blocks) ? blocks : [];
 
@@ -204,11 +195,7 @@
     });
   }
 
-  const hwpxApi = {
-    parseHwpx,
-    buildHwpx
-  };
-
+  const hwpxApi = { parseHwpx, buildHwpx };
   globalScope.HwpxNativeEngine = hwpxApi;
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = hwpxApi;
