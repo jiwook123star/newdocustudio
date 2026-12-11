@@ -5,15 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>도큐스튜디오 (DocuStudio) - 올인원 문서 오피스</title>
 
-  <!-- 한글 타이포그래피 & Inter 폰트 -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Nanum+Gothic:wght@400;700&family=Nanum+Myeongjo:wght@400;700&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet" />
-
-  <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
 
-  <!-- 외부 문서/압축/오피스 라이브러리 (로컬 node_modules 우선 로드, 브라우저 단독 실행 시 CDN 폴백) -->
+  <!-- 외부 문서/압축/오피스 라이브러리 -->
   <script src="../node_modules/jszip/dist/jszip.min.js"></script>
   <script src="../node_modules/pako/dist/pako.min.js"></script>
   <script src="../node_modules/pdf-lib/dist/pdf-lib.min.js"></script>
@@ -23,275 +20,492 @@
   <script src="../node_modules/pptxgenjs/dist/pptxgen.bundle.js"></script>
   <script src="../node_modules/tesseract.js/dist/tesseract.min.js"></script>
 
-  <!-- 도큐스튜디오 내부 핵심 엔진 (전역 순서 보장) -->
+  <!-- 도큐스튜디오 내부 핵심 엔진 -->
   <script src="./engines/editor-pagination-core.js"></script>
   <script src="./engines/multilingual-pdf-engine.js"></script>
   <script src="./engines/hwpx-native-engine.js"></script>
+  <script src="./engines/spreadsheet-engine.js"></script>
+  <script src="./app.js"></script>
 
   <style>
-    :root {
-      --docu-font: 'Noto Sans KR', 'Inter', sans-serif;
-    }
-    body {
-      font-family: var(--docu-font);
-      background-color: #f1f5f9;
-      color: #0f172a;
-    }
-    .docu-editor {
-      font-family: var(--docu-font);
-      line-height: 1.75;
-      min-height: 780px;
-      outline: none;
-    }
-    .docu-editor h2 {
-      font-size: 1.5rem;
-      font-weight: 700;
-      margin: 0.75rem 0 0.5rem;
-    }
-    .docu-editor h3 {
-      font-size: 1.2rem;
-      font-weight: 600;
-      margin: 0.65rem 0 0.4rem;
-    }
-    .docu-editor p {
-      margin: 0.35rem 0;
-    }
-    .docu-table {
-      width: 100%;
-      border-collapse: collapse;
-      margin: 0.75rem 0;
-      font-size: 0.92rem;
-    }
-    .docu-table th,
-    .docu-table td {
-      border: 1px solid #cbd5e1;
-      padding: 6px 10px;
-      vertical-align: top;
-    }
-    .docu-table th {
-      background-color: #f8fafc;
-      font-weight: 600;
-    }
-    .docu-page-break {
-      margin: 18px 0;
-      border-top: 2px dashed #6366f1;
-      text-align: center;
-      color: #4f46e5;
-      font-size: 11px;
-      padding-top: 4px;
-      user-select: none;
-    }
-    .a4-sheet {
-      width: 794px;
-      min-height: 1123px;
-      background: #ffffff;
-      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.1);
-      border: 1px solid #e2e8f0;
-      margin: 0 auto 24px;
-      padding: 64px 68px 48px;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      box-sizing: border-box;
-    }
-    .a4-sheet-body {
-      flex: 1;
-      overflow: hidden;
-    }
-    .a4-sheet-footer {
-      border-top: 1px solid #e2e8f0;
-      padding-top: 10px;
-      margin-top: 16px;
-      display: flex;
-      justify-content: space-between;
-      font-size: 11px;
-      color: #64748b;
-    }
+    body { font-family: 'Noto Sans KR', 'Inter', sans-serif; background: #f1f5f9; color: #0f172a; }
+    .docu-editor { line-height: 1.75; min-height: 760px; outline: none; }
+    .docu-editor h1 { font-size: 1.75rem; font-weight: 700; margin: 0.75rem 0; }
+    .docu-editor h2 { font-size: 1.4rem; font-weight: 700; margin: 0.7rem 0 0.45rem; }
+    .docu-editor h3 { font-size: 1.15rem; font-weight: 600; margin: 0.6rem 0 0.35rem; }
+    .docu-editor p { margin: 0.35rem 0; }
+    .docu-table { width: 100%; border-collapse: collapse; margin: 0.75rem 0; font-size: 0.9rem; }
+    .docu-table th, .docu-table td { border: 1px solid #cbd5e1; padding: 6px 10px; vertical-align: top; }
+    .docu-table th { background: #f8fafc; font-weight: 600; }
+    .docu-page-break { margin: 18px 0; border-top: 2px dashed #6366f1; text-align: center; color: #4f46e5; font-size: 11px; padding-top: 4px; user-select: none; }
+    .a4-sheet { width: 794px; min-height: 1123px; background: #fff; box-shadow: 0 8px 24px rgba(15,23,42,0.1); border: 1px solid #e2e8f0; margin: 0 auto 24px; padding: 60px 64px 44px; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box; }
+    .a4-sheet-body { flex: 1; overflow: hidden; }
+    .a4-sheet-footer { border-top: 1px solid #e2e8f0; padding-top: 8px; margin-top: 12px; display: flex; justify-content: space-between; font-size: 11px; color: #64748b; }
+    td.ss-selected { outline: 2px solid #2563eb; outline-offset: -2px; background-color: #eff6ff !important; }
   </style>
 </head>
 <body class="h-screen flex flex-col overflow-hidden">
 
-  <!-- 상단 헤더 -->
-  <header class="bg-slate-900 text-white px-5 py-3 flex items-center justify-between shadow-sm shrink-0">
+  <!-- 글로벌 상단 네비게이션 바 -->
+  <header class="bg-slate-900 text-white px-4 py-2.5 flex items-center justify-between shadow shrink-0">
     <div class="flex items-center gap-3">
-      <div class="w-8 h-8 rounded-lg bg-indigo-500 flex items-center justify-center font-bold text-sm">DS</div>
-      <div>
-        <div class="flex items-center gap-2">
-          <h1 class="font-bold text-base tracking-tight">도큐스튜디오 (DocuStudio)</h1>
-          <span id="app-version-badge" class="text-xs bg-indigo-600/80 px-2 py-0.5 rounded-full font-medium">v0.0.0</span>
+      <button data-nav="home" class="flex items-center gap-2.5 px-2 py-1 rounded-lg hover:bg-white/10 transition">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-blue-600 flex items-center justify-center font-bold text-sm">DS</div>
+        <div class="text-left">
+          <div class="flex items-center gap-2">
+            <span class="font-bold text-sm tracking-tight">도큐스튜디오</span>
+            <span class="js-app-version text-[10px] bg-indigo-600 px-1.5 py-0.5 rounded font-semibold">v2.0.0</span>
+          </div>
+          <div class="text-[10px] text-slate-400">올인원 문서 오피스</div>
         </div>
-        <p class="text-xs text-slate-400">올인원 문서 오피스 · 다국어 PDF/OCR · HWPX · 책 제본</p>
-      </div>
+      </button>
+
+      <nav class="hidden md:flex items-center gap-1 ml-2">
+        <button data-nav="home" class="px-2.5 py-1.5 rounded-md text-xs font-medium text-slate-200 hover:bg-white/10">홈</button>
+        <button data-nav="word" class="px-2.5 py-1.5 rounded-md text-xs font-medium text-blue-300 hover:bg-white/10">MS 워드</button>
+        <button data-nav="hwpx" class="px-2.5 py-1.5 rounded-md text-xs font-medium text-sky-300 hover:bg-white/10">한글 (HWPX)</button>
+        <button data-nav="excel" class="px-2.5 py-1.5 rounded-md text-xs font-medium text-emerald-300 hover:bg-white/10">MS 엑셀</button>
+        <button data-nav="hancell" class="px-2.5 py-1.5 rounded-md text-xs font-medium text-teal-300 hover:bg-white/10">한셀</button>
+        <button data-nav="pdf" class="px-2.5 py-1.5 rounded-md text-xs font-medium text-indigo-300 hover:bg-white/10">PDF 정밀 인식</button>
+        <button data-nav="booklet" class="px-2.5 py-1.5 rounded-md text-xs font-medium text-purple-300 hover:bg-white/10">PDF 분철/제본</button>
+      </nav>
     </div>
 
     <div class="flex items-center gap-2">
-      <button id="btn-tab-editor" class="tab-btn bg-indigo-600 text-white px-3 py-1.5 rounded-md text-xs font-medium">문서 편집기</button>
-      <button id="btn-tab-pdf" class="tab-btn bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-md text-xs font-medium">PDF 추출/OCR</button>
-      <button id="btn-tab-booklet" class="tab-btn bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-md text-xs font-medium">PDF 책 제본</button>
-      <button id="btn-app-info" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-2.5 py-1.5 rounded-md text-xs">정보</button>
+      <button id="btn-check-update-top" class="bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1.5 rounded text-xs font-medium">업데이트 확인</button>
+      <button id="btn-app-info" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-2.5 py-1.5 rounded text-xs">정보</button>
     </div>
   </header>
 
-  <!-- 에러/상태 토스트 배너 -->
-  <div id="status-banner" class="hidden px-5 py-2 text-xs font-medium flex items-center justify-between">
-    <span id="status-message"></span>
-    <button id="btn-close-banner" class="ml-4 underline">닫기</button>
+  <!-- 자동 업데이트 알림 배너 -->
+  <div id="update-banner" class="hidden bg-indigo-950 text-white px-5 py-2 text-xs flex items-center justify-between shrink-0 border-b border-indigo-800">
+    <span id="update-banner-text">새 버전이 있습니다.</span>
+    <div class="flex items-center gap-2">
+      <button id="btn-update-action" class="bg-indigo-500 hover:bg-indigo-400 px-3 py-1 rounded font-semibold">업데이트 다운로드</button>
+      <button id="btn-update-dismiss" class="text-slate-300 hover:text-white underline">나중에</button>
+    </div>
   </div>
 
-  <!-- 메인 콘텐츠 영역 -->
+  <!-- 토스트 상태 알림 -->
+  <div id="toast-banner" class="hidden">
+    <span id="toast-text"></span>
+    <button id="btn-close-toast" class="ml-4 underline">닫기</button>
+  </div>
+
+  <!-- 메인 워크스페이스 영역 -->
   <main class="flex-1 overflow-hidden relative">
 
-    <!-- 1) 문서 편집기 & 페이지네이션 탭 -->
-    <section id="panel-editor" class="h-full flex flex-col">
-      <!-- 툴바 -->
-      <div class="bg-white border-b border-slate-200 px-4 py-2 flex flex-wrap items-center gap-2 shrink-0">
-        <select id="select-font" class="border border-slate-300 rounded px-2 py-1 text-xs">
-          <option value="'Noto Sans KR', 'Inter', sans-serif">Noto Sans KR</option>
-          <option value="'Nanum Gothic', 'Inter', sans-serif">나눔고딕 (Nanum Gothic)</option>
-          <option value="'Nanum Myeongjo', serif">나눔명조 (Nanum Myeongjo)</option>
-          <option value="'Inter', 'Noto Sans KR', sans-serif">Inter</option>
-        </select>
+    <!-- ==================== 0. 홈 화면 (대시보드 런처) ==================== -->
+    <section id="view-home" class="h-full overflow-y-auto p-8 bg-gradient-to-b from-slate-50 to-slate-100">
+      <div class="max-w-6xl mx-auto space-y-8">
+        <div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div>
+            <span class="inline-block text-xs font-semibold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-full mb-2">DocuStudio Suite <span class="js-app-version">v2.0.0</span></span>
+            <h1 class="text-2xl md:text-3xl font-bold text-slate-900">어떤 문서 작업을 시작할까요?</h1>
+            <p class="text-sm text-slate-500 mt-1">프로그램별 전용 편집기에서 문서를 독립적으로 편집하거나, PDF를 정밀 인식·분철 제본할 수 있습니다.</p>
+          </div>
+        </div>
 
-        <select id="select-fontsize" class="border border-slate-300 rounded px-2 py-1 text-xs">
+        <!-- 빠른 파일 열기 드래그 앤 드롭 -->
+        <div id="home-dropzone" class="border-2 border-dashed border-slate-300 bg-white rounded-2xl p-6 text-center transition hover:border-indigo-400">
+          <p class="text-sm font-semibold text-slate-700">파일을 여기에 끌어다 놓으면 형식에 맞는 전용 프로그램으로 바로 열립니다</p>
+          <p class="text-xs text-slate-400 mt-1">지원 형식: .docx (MS 워드) · .hwpx (한글) · .xlsx / .csv (엑셀) · .pdf (PDF 정밀 인식)</p>
+          <label class="inline-block mt-3 cursor-pointer bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-lg text-xs font-semibold">
+            내 컴퓨터에서 파일 선택
+            <input id="home-quick-file" type="file" accept=".docx,.hwpx,.xlsx,.xls,.csv,.pdf" class="hidden" />
+          </label>
+        </div>
+
+        <!-- 문서 & 스프레드시트 4대 오피스 프로그램 -->
+        <div>
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">문서 · 스프레드시트 전용 편집기</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <button data-nav="word" class="group text-left bg-white border border-slate-200 hover:border-blue-500 hover:shadow-lg rounded-2xl p-5 transition">
+              <div class="w-11 h-11 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold text-lg mb-4 group-hover:scale-105 transition">W</div>
+              <h3 class="font-bold text-base text-slate-900">MS 워드</h3>
+              <p class="text-xs text-blue-600 font-medium mt-0.5">Word Studio (.docx)</p>
+              <p class="text-xs text-slate-500 mt-2 leading-relaxed">DOCX 열기·저장, 서식/표/RTL 편집 및 실시간 A4 페이지 분할</p>
+            </button>
+
+            <button data-nav="hwpx" class="group text-left bg-white border border-slate-200 hover:border-sky-500 hover:shadow-lg rounded-2xl p-5 transition">
+              <div class="w-11 h-11 rounded-xl bg-sky-500 text-white flex items-center justify-center font-bold text-lg mb-4 group-hover:scale-105 transition">한</div>
+              <h3 class="font-bold text-base text-slate-900">한글 (HWPX)</h3>
+              <p class="text-xs text-sky-600 font-medium mt-0.5">HWPX Native Studio</p>
+              <p class="text-xs text-slate-500 mt-2 leading-relaxed">HWPX 네이티브 파싱·생성, 공문서 표준 양식 및 한글 쪽 편집</p>
+            </button>
+
+            <button data-nav="excel" class="group text-left bg-white border border-slate-200 hover:border-emerald-500 hover:shadow-lg rounded-2xl p-5 transition">
+              <div class="w-11 h-11 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold text-lg mb-4 group-hover:scale-105 transition">X</div>
+              <h3 class="font-bold text-base text-slate-900">MS 엑셀</h3>
+              <p class="text-xs text-emerald-600 font-medium mt-0.5">Excel Studio (.xlsx)</p>
+              <p class="text-xs text-slate-500 mt-2 leading-relaxed">다중 시트, 수식 입력줄(SUM/AVERAGE 등), XLSX 열기·저장</p>
+            </button>
+
+            <button data-nav="hancell" class="group text-left bg-white border border-slate-200 hover:border-teal-500 hover:shadow-lg rounded-2xl p-5 transition">
+              <div class="w-11 h-11 rounded-xl bg-teal-600 text-white flex items-center justify-center font-bold text-lg mb-4 group-hover:scale-105 transition">셀</div>
+              <h3 class="font-bold text-base text-slate-900">한셀</h3>
+              <p class="text-xs text-teal-600 font-medium mt-0.5">Hancell Studio</p>
+              <p class="text-xs text-slate-500 mt-2 leading-relaxed">한글 함수(=합계, =평균), 원화(₩)·견적서 양식 전용 스프레드시트</p>
+            </button>
+          </div>
+        </div>
+
+        <!-- PDF 전문 도구 -->
+        <div>
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">PDF 정밀 인식 · 분철 및 책 제본</h2>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <button data-nav="pdf" class="group text-left bg-white border border-slate-200 hover:border-indigo-500 hover:shadow-lg rounded-2xl p-6 flex items-start gap-4 transition">
+              <div class="w-12 h-12 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-bold text-sm shrink-0 group-hover:scale-105 transition">PDF</div>
+              <div>
+                <h3 class="font-bold text-base text-slate-900">PDF 정밀 다국어 인식 & OCR</h3>
+                <p class="text-xs text-slate-500 mt-1 leading-relaxed">2단 레이아웃 분리, 표 열 정렬, 문단 자연 병합, 스캔 OCR 폴백을 지원하며 원본과 추출 결과를 나란히 비교한 뒤 워드·한글·엑셀로 바로 보냅니다.</p>
+              </div>
+            </button>
+
+            <button data-nav="booklet" class="group text-left bg-white border border-slate-200 hover:border-purple-500 hover:shadow-lg rounded-2xl p-6 flex items-start gap-4 transition">
+              <div class="w-12 h-12 rounded-xl bg-purple-600 text-white flex items-center justify-center font-bold text-sm shrink-0 group-hover:scale-105 transition">제본</div>
+              <div>
+                <h3 class="font-bold text-base text-slate-900">PDF 분철 & 책 제본 (실시간 미리보기)</h3>
+                <p class="text-xs text-slate-500 mt-1 leading-relaxed">원본 PDF를 권별로 분철하거나 양면 중철 책 제본으로 재배치합니다. 앞면·뒷면 실제 페이지 이미지와 접지선, 빈 페이지 패딩을 미리보기로 확인하세요.</p>
+              </div>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 1. MS 워드 전용 편집기 ==================== -->
+    <section id="view-word" class="hidden h-full flex flex-col">
+      <div class="bg-blue-700 text-white px-4 py-2 flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="font-bold text-sm">MS 워드 (Word Studio)</span>
+          <span class="text-xs bg-blue-800 px-2 py-0.5 rounded">.docx 전용</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <label class="cursor-pointer bg-blue-600 hover:bg-blue-500 px-3 py-1 rounded text-xs font-medium">
+            DOCX 열기
+            <input id="word-open-input" type="file" accept=".docx" class="hidden" />
+          </label>
+          <button id="word-save-btn" class="bg-white text-blue-700 hover:bg-blue-50 px-3 py-1 rounded text-xs font-bold">DOCX 저장</button>
+        </div>
+      </div>
+      <div class="bg-white border-b border-slate-200 px-4 py-2 flex flex-wrap items-center gap-1.5 shrink-0 text-xs">
+        <select id="word-font" class="border border-slate-300 rounded px-2 py-1">
+          <option value="'Noto Sans KR', 'Inter', sans-serif">Noto Sans KR</option>
+          <option value="'Inter', 'Noto Sans KR', sans-serif">Inter</option>
+          <option value="'Nanum Gothic', sans-serif">나눔고딕</option>
+          <option value="'Nanum Myeongjo', serif">나눔명조</option>
+        </select>
+        <select id="word-size" class="border border-slate-300 rounded px-2 py-1">
           <option value="13">13px</option>
           <option value="15" selected>15px</option>
           <option value="18">18px</option>
           <option value="22">22px</option>
         </select>
-
-        <div class="h-4 w-px bg-slate-300 mx-1"></div>
-
-        <button data-cmd="formatBlock" data-val="h2" class="tool-btn px-2 py-1 text-xs border rounded hover:bg-slate-100 font-bold">H2</button>
-        <button data-cmd="formatBlock" data-val="h3" class="tool-btn px-2 py-1 text-xs border rounded hover:bg-slate-100 font-semibold">H3</button>
-        <button data-cmd="formatBlock" data-val="p" class="tool-btn px-2 py-1 text-xs border rounded hover:bg-slate-100">본문</button>
-        <button data-cmd="bold" class="tool-btn px-2 py-1 text-xs border rounded hover:bg-slate-100 font-bold">B</button>
-
-        <div class="h-4 w-px bg-slate-300 mx-1"></div>
-
-        <button data-cmd="justifyLeft" class="tool-btn px-2 py-1 text-xs border rounded hover:bg-slate-100">좌</button>
-        <button data-cmd="justifyCenter" class="tool-btn px-2 py-1 text-xs border rounded hover:bg-slate-100">가운데</button>
-        <button data-cmd="justifyRight" class="tool-btn px-2 py-1 text-xs border rounded hover:bg-slate-100">우</button>
-        <button data-cmd="justifyFull" class="tool-btn px-2 py-1 text-xs border rounded hover:bg-slate-100">양끝</button>
-        <button data-cmd="toggleRtl" class="tool-btn px-2 py-1 text-xs border rounded hover:bg-slate-100 text-indigo-700 font-medium">RTL</button>
-
-        <div class="h-4 w-px bg-slate-300 mx-1"></div>
-
-        <button data-cmd="insertTable" class="tool-btn px-2 py-1 text-xs border rounded hover:bg-slate-100">표 삽입</button>
-        <button data-cmd="pageBreak" class="tool-btn px-2 py-1 text-xs border rounded hover:bg-slate-100">페이지 나누기</button>
-
-        <div class="ml-auto flex items-center gap-2">
-          <label class="cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-800 px-2.5 py-1 rounded text-xs font-medium">
-            문서 열기 (HWPX/DOCX/XLSX)
-            <input id="input-open-office" type="file" accept=".hwpx,.docx,.xlsx" class="hidden" />
-          </label>
-          <button id="btn-export-docx" class="bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1 rounded text-xs font-medium">DOCX 저장</button>
-          <button id="btn-export-hwpx" class="bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 rounded text-xs font-medium">HWPX 저장</button>
-          <button id="btn-export-pptx" class="bg-amber-600 hover:bg-amber-700 text-white px-2.5 py-1 rounded text-xs font-medium">PPTX 저장</button>
-          <button id="btn-refresh-pagination" class="bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1 rounded text-xs font-medium">페이지 분할 갱신</button>
-        </div>
+        <button data-editor="word" data-cmd="formatBlock" data-val="h1" class="px-2 py-1 border rounded hover:bg-slate-100 font-bold">H1</button>
+        <button data-editor="word" data-cmd="formatBlock" data-val="h2" class="px-2 py-1 border rounded hover:bg-slate-100 font-bold">H2</button>
+        <button data-editor="word" data-cmd="formatBlock" data-val="h3" class="px-2 py-1 border rounded hover:bg-slate-100 font-semibold">H3</button>
+        <button data-editor="word" data-cmd="formatBlock" data-val="p" class="px-2 py-1 border rounded hover:bg-slate-100">본문</button>
+        <button data-editor="word" data-cmd="bold" class="px-2 py-1 border rounded hover:bg-slate-100 font-bold">B</button>
+        <button data-editor="word" data-cmd="italic" class="px-2 py-1 border rounded hover:bg-slate-100 italic">I</button>
+        <button data-editor="word" data-cmd="underline" class="px-2 py-1 border rounded hover:bg-slate-100 underline">U</button>
+        <button data-editor="word" data-cmd="justifyLeft" class="px-2 py-1 border rounded hover:bg-slate-100">좌</button>
+        <button data-editor="word" data-cmd="justifyCenter" class="px-2 py-1 border rounded hover:bg-slate-100">가운데</button>
+        <button data-editor="word" data-cmd="justifyRight" class="px-2 py-1 border rounded hover:bg-slate-100">우</button>
+        <button data-editor="word" data-cmd="justifyFull" class="px-2 py-1 border rounded hover:bg-slate-100">양끝</button>
+        <button data-editor="word" data-cmd="toggleRtl" class="px-2 py-1 border rounded hover:bg-slate-100 text-blue-700 font-semibold">RTL</button>
+        <button data-editor="word" data-cmd="insertTable" class="px-2 py-1 border rounded hover:bg-slate-100">표 삽입</button>
+        <button data-editor="word" data-cmd="pageBreak" class="px-2 py-1 border rounded hover:bg-slate-100">페이지 나누기</button>
+        <span id="word-page-count" class="ml-auto text-slate-500 font-medium">총 1쪽</span>
       </div>
-
-      <!-- 좌측 에디터 / 우측 A4 페이지 분할 미리보기 -->
       <div class="flex-1 grid grid-cols-1 lg:grid-cols-2 overflow-hidden">
         <div class="overflow-y-auto p-6 bg-white border-r border-slate-200">
-          <div id="docu-editor" class="docu-editor max-w-3xl mx-auto" contenteditable="true">
-            <h2>도큐스튜디오 (DocuStudio) 새 문서</h2>
-            <p>이곳에서 문서를 작성하거나 상단의 PDF 추출/OCR, HWPX, DOCX 파일을 불러와 편집할 수 있습니다.</p>
-            <h3>다국어 및 RTL 지원 예시</h3>
-            <p dir="rtl" style="direction:rtl;text-align:right;">مرحبا بكم في دوكيو ستوديو — محرر المستندات المتكامل.</p>
+          <div id="word-editor" class="docu-editor max-w-3xl mx-auto" contenteditable="true">
+            <h1>MS 워드 새 문서</h1>
+            <p>이곳은 MS 워드 전용 편집 공간입니다. 한글(HWPX) 문서와 완전히 독립되어 관리됩니다.</p>
           </div>
         </div>
         <div class="overflow-y-auto p-6 bg-slate-200/70">
-          <div class="flex items-center justify-between mb-3 px-2">
-            <span class="text-xs font-semibold text-slate-600">실시간 A4 페이지네이션 미리보기</span>
-            <span id="pagination-count" class="text-xs text-slate-500">총 1페이지</span>
-          </div>
-          <div id="pagination-preview" class="origin-top scale-90"></div>
+          <div id="word-preview" class="origin-top scale-90"></div>
         </div>
       </div>
     </section>
 
-    <!-- 2) PDF 다국어 추출 & 스캔 OCR 탭 -->
-    <section id="panel-pdf" class="hidden h-full overflow-y-auto p-6">
-      <div class="max-w-4xl mx-auto bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-5">
-        <h2 class="text-lg font-bold">다국어 PDF 텍스트/표 추출 & 스캔 OCR</h2>
-
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-          <div>
-            <label class="block font-medium text-slate-700 mb-1">PDF 파일 선택</label>
-            <input id="input-pdf-extract" type="file" accept=".pdf" class="w-full border border-slate-300 rounded p-2" />
-          </div>
-          <div>
-            <label class="block font-medium text-slate-700 mb-1">OCR 언어 (Tesseract)</label>
-            <input id="input-ocr-langs" type="text" value="kor+eng+jpn+chi_sim" class="w-full border border-slate-300 rounded p-2" />
-          </div>
-          <div>
-            <label class="block font-medium text-slate-700 mb-1">단어 공백 임계비 (spaceRatio)</label>
-            <input id="input-space-ratio" type="number" step="0.02" value="0.22" class="w-full border border-slate-300 rounded p-2" />
-          </div>
-          <div>
-            <label class="block font-medium text-slate-700 mb-1">표 열 분리 임계비 (colRatio)</label>
-            <input id="input-col-ratio" type="number" step="0.1" value="1.8" class="w-full border border-slate-300 rounded p-2" />
+    <!-- ==================== 2. 한글 (HWPX) 전용 편집기 ==================== -->
+    <section id="view-hwpx" class="hidden h-full flex flex-col">
+      <div class="bg-sky-600 text-white px-4 py-2 flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="font-bold text-sm">한글 (HWPX Studio)</span>
+          <span class="text-xs bg-sky-700 px-2 py-0.5 rounded">.hwpx 네이티브 전용</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button data-editor="hwpx" data-cmd="insertOfficialTemplate" class="bg-sky-700 hover:bg-sky-800 px-3 py-1 rounded text-xs font-medium">공문서 기안 양식</button>
+          <label class="cursor-pointer bg-sky-500 hover:bg-sky-400 px-3 py-1 rounded text-xs font-medium">
+            HWPX 열기
+            <input id="hwpx-open-input" type="file" accept=".hwpx" class="hidden" />
+          </label>
+          <button id="hwpx-save-btn" class="bg-white text-sky-700 hover:bg-sky-50 px-3 py-1 rounded text-xs font-bold">HWPX 저장</button>
+        </div>
+      </div>
+      <div class="bg-white border-b border-slate-200 px-4 py-2 flex flex-wrap items-center gap-1.5 shrink-0 text-xs">
+        <select id="hwpx-font" class="border border-slate-300 rounded px-2 py-1">
+          <option value="'Nanum Myeongjo', serif">나눔명조 (공문서 권장)</option>
+          <option value="'Nanum Gothic', sans-serif">나눔고딕</option>
+          <option value="'Noto Sans KR', sans-serif">Noto Sans KR</option>
+        </select>
+        <select id="hwpx-size" class="border border-slate-300 rounded px-2 py-1">
+          <option value="13">10pt (13px)</option>
+          <option value="15" selected>11pt (15px)</option>
+          <option value="18">14pt (18px)</option>
+          <option value="22">16pt (22px)</option>
+        </select>
+        <button data-editor="hwpx" data-cmd="formatBlock" data-val="h2" class="px-2 py-1 border rounded hover:bg-slate-100 font-bold">큰제목</button>
+        <button data-editor="hwpx" data-cmd="formatBlock" data-val="h3" class="px-2 py-1 border rounded hover:bg-slate-100 font-semibold">소제목</button>
+        <button data-editor="hwpx" data-cmd="formatBlock" data-val="p" class="px-2 py-1 border rounded hover:bg-slate-100">바탕글</button>
+        <button data-editor="hwpx" data-cmd="bold" class="px-2 py-1 border rounded hover:bg-slate-100 font-bold">진하게</button>
+        <button data-editor="hwpx" data-cmd="justifyLeft" class="px-2 py-1 border rounded hover:bg-slate-100">왼쪽</button>
+        <button data-editor="hwpx" data-cmd="justifyCenter" class="px-2 py-1 border rounded hover:bg-slate-100">가운데</button>
+        <button data-editor="hwpx" data-cmd="justifyRight" class="px-2 py-1 border rounded hover:bg-slate-100">오른쪽</button>
+        <button data-editor="hwpx" data-cmd="justifyFull" class="px-2 py-1 border rounded hover:bg-slate-100">양쪽정렬</button>
+        <button data-editor="hwpx" data-cmd="insertTable" class="px-2 py-1 border rounded hover:bg-slate-100">표 만들기</button>
+        <button data-editor="hwpx" data-cmd="pageBreak" class="px-2 py-1 border rounded hover:bg-slate-100">쪽 나누기</button>
+        <span id="hwpx-page-count" class="ml-auto text-slate-500 font-medium">총 1쪽</span>
+      </div>
+      <div class="flex-1 grid grid-cols-1 lg:grid-cols-2 overflow-hidden">
+        <div class="overflow-y-auto p-6 bg-white border-r border-slate-200">
+          <div id="hwpx-editor" class="docu-editor max-w-3xl mx-auto" style="font-family:'Nanum Myeongjo', serif;" contenteditable="true">
+            <h2 style="text-align:center;">한글 (HWPX) 새 문서</h2>
+            <p>이곳은 한글(HWPX) 네이티브 전용 편집 공간입니다. 상단의 '공문서 기안 양식' 버튼으로 표준 양식을 바로 불러올 수 있습니다.</p>
           </div>
         </div>
+        <div class="overflow-y-auto p-6 bg-slate-200/70">
+          <div id="hwpx-preview" class="origin-top scale-90"></div>
+        </div>
+      </div>
+    </section>
 
-        <label class="inline-flex items-center gap-2 text-xs text-slate-700">
-          <input id="check-ocr-fallback" type="checkbox" class="rounded border-slate-300" />
-          텍스트 레이어가 없는 스캔 PDF에서 Tesseract OCR 폴백 자동 실행 (scale 2.0)
+    <!-- ==================== 3. MS 엑셀 전용 편집기 ==================== -->
+    <section id="view-excel" class="hidden h-full flex flex-col">
+      <div class="bg-emerald-700 text-white px-4 py-2 flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="font-bold text-sm">MS 엑셀 (Excel Studio)</span>
+          <span class="text-xs bg-emerald-800 px-2 py-0.5 rounded">.xlsx / .csv 전용</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button data-ss="excel" data-act="template" data-tpl="excel-budget" class="bg-emerald-800 hover:bg-emerald-900 px-3 py-1 rounded text-xs">예산 샘플</button>
+          <label class="cursor-pointer bg-emerald-600 hover:bg-emerald-500 px-3 py-1 rounded text-xs font-medium">
+            XLSX/CSV 열기
+            <input id="excel-open-input" type="file" accept=".xlsx,.xls,.csv" class="hidden" />
+          </label>
+          <button id="excel-save-btn" class="bg-white text-emerald-700 hover:bg-emerald-50 px-3 py-1 rounded text-xs font-bold">XLSX 저장</button>
+        </div>
+      </div>
+      <div class="bg-white border-b border-slate-200 px-4 py-1.5 flex flex-wrap items-center gap-1.5 shrink-0 text-xs">
+        <button data-ss="excel" data-act="bold" class="px-2 py-1 border rounded hover:bg-slate-100 font-bold">B</button>
+        <button data-ss="excel" data-act="left" class="px-2 py-1 border rounded hover:bg-slate-100">좌</button>
+        <button data-ss="excel" data-act="center" class="px-2 py-1 border rounded hover:bg-slate-100">중앙</button>
+        <button data-ss="excel" data-act="right" class="px-2 py-1 border rounded hover:bg-slate-100">우</button>
+        <div class="h-4 w-px bg-slate-300 mx-1"></div>
+        <button data-ss="excel" data-act="comma" class="px-2 py-1 border rounded hover:bg-slate-100">#,###</button>
+        <button data-ss="excel" data-act="krw" class="px-2 py-1 border rounded hover:bg-slate-100">₩ 원화</button>
+        <button data-ss="excel" data-act="percent" class="px-2 py-1 border rounded hover:bg-slate-100">%</button>
+        <button data-ss="excel" data-act="general" class="px-2 py-1 border rounded hover:bg-slate-100">일반</button>
+        <div class="h-4 w-px bg-slate-300 mx-1"></div>
+        <button data-ss="excel" data-act="addRow" class="px-2 py-1 border rounded hover:bg-slate-100">+ 행 추가</button>
+        <button data-ss="excel" data-act="addCol" class="px-2 py-1 border rounded hover:bg-slate-100">+ 열 추가</button>
+        <span class="ml-auto text-slate-400">수식 지원: =SUM(A1:A5), =AVERAGE(), =MIN(), =MAX(), 사칙연산 (더블클릭 편집)</span>
+      </div>
+      <div class="bg-slate-50 border-b border-slate-200 px-4 py-1.5 flex items-center gap-2 shrink-0 text-xs">
+        <span id="excel-addr" class="w-12 text-center font-mono font-bold bg-white border border-slate-300 rounded py-1">A1</span>
+        <span class="font-serif italic font-bold text-slate-500">fx</span>
+        <input id="excel-formula" type="text" placeholder="값 또는 수식 입력 (예: =SUM(B2:E2))" class="flex-1 bg-white border border-slate-300 rounded px-2.5 py-1 font-mono outline-none focus:border-emerald-500" />
+      </div>
+      <div id="excel-grid" class="flex-1 overflow-auto"></div>
+      <div id="excel-tabs" class="bg-slate-100 border-t border-slate-300 px-3 pt-1 flex items-center gap-1 shrink-0"></div>
+    </section>
+
+    <!-- ==================== 4. 한셀 전용 편집기 ==================== -->
+    <section id="view-hancell" class="hidden h-full flex flex-col">
+      <div class="bg-teal-700 text-white px-4 py-2 flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="font-bold text-sm">한셀 (Hancell Studio)</span>
+          <span class="text-xs bg-teal-800 px-2 py-0.5 rounded">한컴 한셀 호환 · 한글 수식</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button data-ss="hancell" data-act="template" data-tpl="hancell-invoice" class="bg-teal-800 hover:bg-teal-900 px-3 py-1 rounded text-xs">견적서 양식 불러오기</button>
+          <label class="cursor-pointer bg-teal-600 hover:bg-teal-500 px-3 py-1 rounded text-xs font-medium">
+            한셀/XLSX 열기
+            <input id="hancell-open-input" type="file" accept=".xlsx,.xls,.csv" class="hidden" />
+          </label>
+          <button id="hancell-save-btn" class="bg-white text-teal-700 hover:bg-teal-50 px-3 py-1 rounded text-xs font-bold">한셀 호환 저장 (.xlsx)</button>
+        </div>
+      </div>
+      <div class="bg-white border-b border-slate-200 px-4 py-1.5 flex flex-wrap items-center gap-1.5 shrink-0 text-xs">
+        <button data-ss="hancell" data-act="bold" class="px-2 py-1 border rounded hover:bg-slate-100 font-bold">진하게</button>
+        <button data-ss="hancell" data-act="left" class="px-2 py-1 border rounded hover:bg-slate-100">왼쪽</button>
+        <button data-ss="hancell" data-act="center" class="px-2 py-1 border rounded hover:bg-slate-100">가운데</button>
+        <button data-ss="hancell" data-act="right" class="px-2 py-1 border rounded hover:bg-slate-100">오른쪽</button>
+        <div class="h-4 w-px bg-slate-300 mx-1"></div>
+        <button data-ss="hancell" data-act="krw" class="px-2 py-1 border rounded hover:bg-slate-100 font-semibold text-teal-700">₩ 원화</button>
+        <button data-ss="hancell" data-act="comma" class="px-2 py-1 border rounded hover:bg-slate-100">천단위 쉼표</button>
+        <button data-ss="hancell" data-act="percent" class="px-2 py-1 border rounded hover:bg-slate-100">백분율</button>
+        <button data-ss="hancell" data-act="general" class="px-2 py-1 border rounded hover:bg-slate-100">기본</button>
+        <div class="h-4 w-px bg-slate-300 mx-1"></div>
+        <button data-ss="hancell" data-act="addRow" class="px-2 py-1 border rounded hover:bg-slate-100">+ 행 추가</button>
+        <button data-ss="hancell" data-act="addCol" class="px-2 py-1 border rounded hover:bg-slate-100">+ 열 추가</button>
+        <span class="ml-auto text-slate-400">한글 수식 지원: =합계(A1:A5), =평균(), =최대(), =최소(), =개수()</span>
+      </div>
+      <div class="bg-slate-50 border-b border-slate-200 px-4 py-1.5 flex items-center gap-2 shrink-0 text-xs">
+        <span id="hancell-addr" class="w-12 text-center font-mono font-bold bg-white border border-slate-300 rounded py-1">A1</span>
+        <span class="font-serif italic font-bold text-teal-600">fx</span>
+        <input id="hancell-formula" type="text" placeholder="값 또는 한글 수식 입력 (예: =합계(E2:E4))" class="flex-1 bg-white border border-slate-300 rounded px-2.5 py-1 font-mono outline-none focus:border-teal-500" />
+      </div>
+      <div id="hancell-grid" class="flex-1 overflow-auto"></div>
+      <div id="hancell-tabs" class="bg-slate-100 border-t border-slate-300 px-3 pt-1 flex items-center gap-1 shrink-0"></div>
+    </section>
+
+    <!-- ==================== 5. PDF 정밀 인식 & OCR (좌우 비교) ==================== -->
+    <section id="view-pdf" class="hidden h-full flex flex-col overflow-hidden">
+      <div class="bg-indigo-700 text-white px-4 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <span class="font-bold text-sm">PDF 정밀 다국어 인식 & OCR (다단 분리 · 표 열 정렬 · 문단 병합)</span>
+        <div class="flex items-center gap-2">
+          <button id="btn-pdf-to-word" disabled class="bg-blue-600 disabled:opacity-40 hover:bg-blue-500 px-3 py-1 rounded text-xs font-semibold">MS 워드로 보내기</button>
+          <button id="btn-pdf-to-hwpx" disabled class="bg-sky-500 disabled:opacity-40 hover:bg-sky-400 px-3 py-1 rounded text-xs font-semibold">한글(HWPX)로 보내기</button>
+          <button id="btn-pdf-tables-to-excel" disabled class="bg-emerald-600 disabled:opacity-40 hover:bg-emerald-500 px-3 py-1 rounded text-xs font-semibold">표만 엑셀로 보내기</button>
+          <button id="btn-pdf-save-docx" disabled class="bg-white text-indigo-700 disabled:opacity-40 px-3 py-1 rounded text-xs font-bold">DOCX 저장</button>
+        </div>
+      </div>
+
+      <div class="bg-white border-b border-slate-200 px-4 py-3 flex flex-wrap items-end gap-3 shrink-0 text-xs">
+        <div>
+          <label class="block font-semibold text-slate-600 mb-1">PDF 파일</label>
+          <input id="input-pdf-extract" type="file" accept=".pdf" class="border border-slate-300 rounded px-2 py-1" />
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-600 mb-1">공백 임계비</label>
+          <input id="input-space-ratio" type="number" step="0.02" value="0.22" class="w-20 border border-slate-300 rounded px-2 py-1" />
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-600 mb-1">표 열 임계비</label>
+          <input id="input-col-ratio" type="number" step="0.1" value="1.8" class="w-20 border border-slate-300 rounded px-2 py-1" />
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-600 mb-1">OCR 언어</label>
+          <input id="input-ocr-langs" type="text" value="kor+eng+jpn+chi_sim" class="w-40 border border-slate-300 rounded px-2 py-1" />
+        </div>
+        <label class="inline-flex items-center gap-1.5 pb-1.5">
+          <input id="check-ocr-fallback" type="checkbox" checked />
+          스캔/깨진 텍스트 자동 OCR
         </label>
+        <label class="inline-flex items-center gap-1.5 pb-1.5">
+          <input id="check-force-ocr" type="checkbox" />
+          강제 전체 OCR
+        </label>
+        <button id="btn-run-pdf-extract" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-1.5 rounded font-semibold">정밀 인식 시작</button>
+        <span id="pdf-extract-progress" class="hidden text-indigo-700 font-semibold pb-1"></span>
+      </div>
 
-        <div class="flex items-center gap-3">
-          <button id="btn-run-pdf-extract" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-md text-xs font-semibold">PDF 추출 시작</button>
-          <button id="btn-pdf-to-editor" disabled class="bg-slate-800 disabled:opacity-40 text-white px-4 py-2 rounded-md text-xs font-semibold">에디터로 보내기</button>
-          <button id="btn-pdf-to-docx" disabled class="bg-blue-600 disabled:opacity-40 text-white px-4 py-2 rounded-md text-xs font-semibold">추출 결과 DOCX 저장</button>
+      <div id="pdf-compare-box" class="hidden flex-1 flex flex-col overflow-hidden">
+        <div class="bg-slate-100 border-b border-slate-200 px-4 py-1.5 flex items-center justify-between text-xs shrink-0">
+          <span id="pdf-compare-indicator" class="font-semibold text-slate-700"></span>
+          <div class="flex items-center gap-2">
+            <button id="pdf-prev-page" class="px-2.5 py-1 bg-white border rounded hover:bg-slate-50">이전 페이지</button>
+            <button id="pdf-next-page" class="px-2.5 py-1 bg-white border rounded hover:bg-slate-50">다음 페이지</button>
+          </div>
         </div>
-
-        <div id="pdf-extract-progress" class="text-xs text-indigo-700 font-medium hidden"></div>
-        <div id="pdf-extract-summary" class="text-xs text-slate-600 bg-slate-50 border rounded p-3 hidden"></div>
+        <div class="flex-1 grid grid-cols-1 lg:grid-cols-2 overflow-hidden">
+          <div class="overflow-auto p-4 bg-slate-200/80 border-r border-slate-300 flex justify-center items-start">
+            <canvas id="pdf-orig-canvas" class="shadow-lg bg-white max-w-full h-auto"></canvas>
+          </div>
+          <div class="overflow-auto p-6 bg-white">
+            <div class="text-[11px] text-slate-400 mb-2">추출 결과 (직접 클릭해서 바로 수정 가능)</div>
+            <div id="pdf-extracted-preview" class="docu-editor" contenteditable="true"></div>
+          </div>
+        </div>
       </div>
     </section>
 
-    <!-- 3) PDF 책 제본(Booklet) 탭 -->
-    <section id="panel-booklet" class="hidden h-full overflow-y-auto p-6">
-      <div class="max-w-3xl mx-auto bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-5">
-        <h2 class="text-lg font-bold">PDF 책 제본 (Booklet / 중철 양면 인쇄)</h2>
-        <p class="text-xs text-slate-600">총 페이지 수를 4의 배수로 자동 패딩하고 양면 인쇄 후 반으로 접었을 때 책 순서가 맞도록 시그니처를 재배치합니다.</p>
+    <!-- ==================== 6. PDF 분철 & 책 제본 (실시간 미리보기) ==================== -->
+    <section id="view-booklet" class="hidden h-full flex flex-col overflow-hidden">
+      <div class="bg-purple-700 text-white px-4 py-2 flex items-center justify-between shrink-0">
+        <span class="font-bold text-sm">PDF 분철 & 책 제본 스튜디오 (실시간 시트 미리보기)</span>
+        <button id="btn-build-booklet" disabled class="bg-white text-purple-700 disabled:opacity-40 hover:bg-purple-50 px-4 py-1 rounded text-xs font-bold">제본/분철 PDF 생성 및 저장</button>
+      </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-          <div class="md:col-span-2">
-            <label class="block font-medium text-slate-700 mb-1">원본 PDF 파일</label>
-            <input id="input-pdf-booklet" type="file" accept=".pdf" class="w-full border border-slate-300 rounded p-2" />
-          </div>
+      <div class="bg-white border-b border-slate-200 px-4 py-3 flex flex-wrap items-end gap-3 shrink-0 text-xs">
+        <div>
+          <label class="block font-semibold text-slate-600 mb-1">원본 PDF 파일</label>
+          <input id="input-pdf-booklet" type="file" accept=".pdf" class="border border-slate-300 rounded px-2 py-1" />
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-600 mb-1">제본 방식</label>
+          <select id="booklet-mode" class="border border-slate-300 rounded px-2 py-1">
+            <option value="booklet" selected>양면 중철 책 제본 (접지)</option>
+            <option value="split-only">단순 페이지 분철 (원본 순서)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-600 mb-1">권당 분철 쪽수</label>
+          <select id="booklet-per-vol" class="border border-slate-300 rounded px-2 py-1">
+            <option value="0" selected>전체 1권으로 제본</option>
+            <option value="16">16페이지씩 분철 (4장)</option>
+            <option value="24">24페이지씩 분철 (6장)</option>
+            <option value="32">32페이지씩 분철 (8장)</option>
+            <option value="40">40페이지씩 분철 (10장)</option>
+            <option value="64">64페이지씩 분철 (16장)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-600 mb-1">용지</label>
+          <select id="booklet-paper" class="border border-slate-300 rounded px-2 py-1">
+            <option value="A4" selected>A4</option>
+            <option value="A3">A3</option>
+            <option value="B5">B5</option>
+            <option value="LETTER">Letter</option>
+          </select>
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-600 mb-1">시트 방향</label>
+          <select id="booklet-orientation" class="border border-slate-300 rounded px-2 py-1">
+            <option value="landscape" selected>가로 (권장)</option>
+            <option value="portrait">세로</option>
+          </select>
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-600 mb-1">제본 방향</label>
+          <select id="booklet-binding" class="border border-slate-300 rounded px-2 py-1">
+            <option value="left" selected>좌철 (일반)</option>
+            <option value="right">우철 (RTL/세로쓰기)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-600 mb-1">여백 (pt)</label>
+          <input id="booklet-margin" type="number" min="0" max="60" value="18" class="w-16 border border-slate-300 rounded px-2 py-1" />
+        </div>
+      </div>
+
+      <div id="booklet-preview-area" class="hidden flex-1 flex overflow-hidden">
+        <aside class="w-64 bg-white border-r border-slate-200 p-4 flex flex-col gap-3 overflow-y-auto shrink-0">
           <div>
-            <label class="block font-medium text-slate-700 mb-1">출력 용지 규격</label>
-            <select id="booklet-paper" class="w-full border border-slate-300 rounded p-2">
-              <option value="A4" selected>A4</option>
-              <option value="A3">A3</option>
-              <option value="LETTER">Letter</option>
-            </select>
+            <label class="block text-xs font-bold text-slate-600 mb-1">분철 권 선택</label>
+            <select id="booklet-vol-select" class="w-full border border-slate-300 rounded px-2 py-1.5 text-xs font-medium"></select>
           </div>
-          <div>
-            <label class="block font-medium text-slate-700 mb-1">시트 배치 방향</label>
-            <select id="booklet-orientation" class="w-full border border-slate-300 rounded p-2">
-              <option value="landscape" selected>가로 (Landscape - 권장)</option>
-              <option value="portrait">세로 (Portrait)</option>
-            </select>
+          <div class="text-[11px] text-purple-700 bg-purple-50 border border-purple-200 rounded p-2" id="booklet-summary-bar"></div>
+          <div class="space-y-1.5" id="booklet-sheet-list"></div>
+        </aside>
+
+        <div class="flex-1 flex flex-col bg-slate-200/80 overflow-hidden">
+          <div class="bg-white border-b border-slate-200 px-4 py-2 flex items-center justify-between text-xs shrink-0">
+            <span id="booklet-side-label" class="font-bold text-purple-800"></span>
+            <div class="flex items-center gap-1.5">
+              <button id="btn-side-front" class="px-3 py-1 rounded bg-purple-600 text-white font-semibold">앞면 (Front)</button>
+              <button id="btn-side-back" class="px-3 py-1 rounded bg-slate-800 text-white font-semibold">뒷면 (Back)</button>
+            </div>
           </div>
-          <div>
-            <label class="block font-medium text-slate-700 mb-1">제본 방향</label>
-            <select id="booklet-binding" class="w-full border border-slate-300 rounded p-2">
-              <option value="left" selected>좌철 (일반 한국어/영문 책)</option>
-              <option value="right">우철 (세로쓰기/RTL 책)</option>
-            </select>
-          </div>
-          <div>
-            <label class="block font-medium text-slate-700 mb-1">시트 여백 (pt)</label>
-            <input id="booklet-margin" type="number" min="0" max="72" value="18" class="w-full border border-slate-300 rounded p-2" />
+          <div class="flex-1 overflow-auto p-6 flex items-center justify-center">
+            <canvas id="booklet-preview-canvas" class="shadow-xl bg-white max-w-full max-h-full"></canvas>
           </div>
         </div>
-
-        <button id="btn-build-booklet" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-md text-xs font-semibold">제본 PDF 생성 및 저장</button>
-        <pre id="booklet-result" class="hidden text-xs bg-slate-50 border rounded p-3 overflow-x-auto text-slate-700"></pre>
       </div>
     </section>
 
@@ -301,456 +515,12 @@
   <div id="info-modal" class="hidden fixed inset-0 bg-slate-900/50 flex items-center justify-center z-50">
     <div class="bg-white rounded-xl shadow-lg max-w-md w-full p-6 space-y-3">
       <h3 class="text-base font-bold">도큐스튜디오 (DocuStudio) 정보</h3>
-      <div id="info-modal-body" class="text-xs text-slate-600 space-y-1"></div>
-      <div class="text-right pt-2">
-        <button id="btn-close-info" class="bg-slate-800 text-white px-3 py-1.5 rounded text-xs">닫기</button>
+      <div id="info-modal-body" class="text-xs text-slate-600 space-y-1.5"></div>
+      <div class="flex items-center justify-between pt-3 border-t border-slate-100">
+        <button id="btn-check-update-modal" class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded text-xs font-medium">최신 버전 확인</button>
+        <button id="btn-close-info" class="bg-slate-900 text-white px-4 py-1.5 rounded text-xs font-medium">닫기</button>
       </div>
     </div>
   </div>
-
-  <script>
-    (function () {
-      'use strict';
-
-      const appState = {
-        meta: {
-          name: '도큐스튜디오 (DocuStudio)',
-          subtitle: '올인원 문서 오피스',
-          version: '1.0.0-web',
-          platform: 'web'
-        },
-        extractedPages: []
-      };
-
-      function showBanner(message, type = 'info') {
-        const banner = document.getElementById('status-banner');
-        const msgEl = document.getElementById('status-message');
-        banner.className = 'px-5 py-2 text-xs font-medium flex items-center justify-between ' + (
-          type === 'error'
-            ? 'bg-red-600 text-white'
-            : type === 'success'
-              ? 'bg-emerald-600 text-white'
-              : 'bg-indigo-50 text-indigo-800 border-b border-indigo-200'
-        );
-        msgEl.textContent = message;
-        banner.classList.remove('hidden');
-      }
-
-      function hideBanner() {
-        document.getElementById('status-banner').classList.add('hidden');
-      }
-
-      /**
-       * 전역 엔진 로드 가드 (Cannot read properties of undefined 사전 차단)
-       */
-      function assertEnginesReady() {
-        const missing = [];
-        if (!window.EditorPaginationCore) missing.push('EditorPaginationCore');
-        if (!window.MultilingualPdfEngine) missing.push('MultilingualPdfEngine');
-        if (!window.HwpxNativeEngine) missing.push('HwpxNativeEngine');
-
-        if (missing.length > 0) {
-          throw new Error(`필수 엔진 모듈이 로드되지 않았습니다: ${missing.join(', ')}`);
-        }
-
-        if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
-          if (window.docuStudioAPI && typeof window.docuStudioAPI.getAssetPaths === 'function') {
-            window.pdfjsLib.GlobalWorkerOptions.workerSrc = window.docuStudioAPI.getAssetPaths().pdfWorkerSrc;
-          } else {
-            window.pdfjsLib.GlobalWorkerOptions.workerSrc = '../node_modules/pdfjs-dist/build/pdf.worker.min.js';
-          }
-        }
-      }
-
-      /**
-       * package.json 단일 버전 기준 자동 주입 (Electron IPC + 브라우저 폴백)
-       */
-      async function syncAppVersion() {
-        try {
-          if (window.docuStudioAPI && typeof window.docuStudioAPI.getAppMeta === 'function') {
-            const meta = await window.docuStudioAPI.getAppMeta();
-            if (meta && meta.version) {
-              appState.meta = { ...appState.meta, ...meta };
-            }
-          } else {
-            // 브라우저 단독 실행 시 package.json 조회 폴백
-            const res = await fetch('../package.json').catch(() => null);
-            if (res && res.ok) {
-              const pkg = await res.json();
-              if (pkg && pkg.version) {
-                appState.meta.version = pkg.version;
-              }
-            }
-          }
-        } catch (err) {
-          console.warn('[VersionSync] 폴백 버전 사용:', err.message);
-        }
-
-        const vText = `v${appState.meta.version}`;
-        document.title = `${appState.meta.name} - ${appState.meta.subtitle} ${vText}`;
-        document.getElementById('app-version-badge').textContent = vText;
-        document.getElementById('info-modal-body').innerHTML = [
-          `<p><strong>제품명:</strong> ${appState.meta.name} - ${appState.meta.subtitle}</p>`,
-          `<p><strong>버전 (Single Source of Truth):</strong> ${vText}</p>`,
-          `<p><strong>실행 환경:</strong> ${window.docuStudioAPI ? 'Electron Desktop (' + appState.meta.platform + ')' : 'Web Browser Standalone'}</p>`
-        ].join('');
-      }
-
-      async function saveBlobOrBytes(data, defaultName, mimeType, filterName, ext) {
-        const blob = data instanceof Blob ? data : new Blob([data], { type: mimeType });
-
-        if (window.docuStudioAPI && typeof window.docuStudioAPI.saveFile === 'function') {
-          const buf = await blob.arrayBuffer();
-          const bytes = new Uint8Array(buf);
-          let binary = '';
-          const chunk = 0x8000;
-          for (let i = 0; i < bytes.length; i += chunk) {
-            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-          }
-          const result = await window.docuStudioAPI.saveFile({
-            defaultName,
-            filters: [{ name: filterName, extensions: [ext] }],
-            base64Data: btoa(binary)
-          });
-          if (result && result.error) throw new Error(result.error);
-          if (result && !result.canceled) {
-            showBanner(`파일이 저장되었습니다: ${result.filePath}`, 'success');
-          }
-          return;
-        }
-
-        // 브라우저 다운로드 폴백
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = defaultName;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-        showBanner(`다운로드를 시작했습니다: ${defaultName}`, 'success');
-      }
-
-      function refreshPagination() {
-        try {
-          assertEnginesReady();
-          const editorEl = document.getElementById('docu-editor');
-          const previewEl = document.getElementById('pagination-preview');
-          const fontFamily = document.getElementById('select-font').value;
-          const res = window.EditorPaginationCore.renderPaginatedPreview(editorEl, previewEl, {
-            fontFamily,
-            versionBadge: `v${appState.meta.version}`
-          });
-          document.getElementById('pagination-count').textContent = `총 ${res.pageCount}페이지`;
-        } catch (err) {
-          showBanner(`페이지 분할 갱신 오류: ${err.message}`, 'error');
-        }
-      }
-
-      function switchTab(tabName) {
-        ['editor', 'pdf', 'booklet'].forEach((name) => {
-          document.getElementById(`panel-${name}`).classList.toggle('hidden', name !== tabName);
-          const btn = document.getElementById(`btn-tab-${name}`);
-          btn.className = name === tabName
-            ? 'tab-btn bg-indigo-600 text-white px-3 py-1.5 rounded-md text-xs font-medium'
-            : 'tab-btn bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-md text-xs font-medium';
-        });
-      }
-
-      function bindEvents() {
-        const editorEl = document.getElementById('docu-editor');
-
-        document.getElementById('btn-close-banner').addEventListener('click', hideBanner);
-        document.getElementById('btn-tab-editor').addEventListener('click', () => switchTab('editor'));
-        document.getElementById('btn-tab-pdf').addEventListener('click', () => switchTab('pdf'));
-        document.getElementById('btn-tab-booklet').addEventListener('click', () => switchTab('booklet'));
-
-        document.getElementById('btn-app-info').addEventListener('click', () => {
-          document.getElementById('info-modal').classList.remove('hidden');
-        });
-        document.getElementById('btn-close-info').addEventListener('click', () => {
-          document.getElementById('info-modal').classList.add('hidden');
-        });
-
-        // 에디터 서식 버튼
-        document.querySelectorAll('.tool-btn').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            try {
-              assertEnginesReady();
-              window.EditorPaginationCore.applyCommand(editorEl, btn.dataset.cmd, btn.dataset.val || null);
-              refreshPagination();
-            } catch (err) {
-              showBanner(`편집 명령 오류: ${err.message}`, 'error');
-            }
-          });
-        });
-
-        document.getElementById('select-font').addEventListener('change', (e) => {
-          document.documentElement.style.setProperty('--docu-font', e.target.value);
-          refreshPagination();
-        });
-
-        document.getElementById('select-fontsize').addEventListener('change', (e) => {
-          window.EditorPaginationCore.applyCommand(editorEl, 'fontSizePx', e.target.value);
-          refreshPagination();
-        });
-
-        document.getElementById('btn-refresh-pagination').addEventListener('click', refreshPagination);
-
-        let paginationTimer = null;
-        editorEl.addEventListener('input', () => {
-          clearTimeout(paginationTimer);
-          paginationTimer = setTimeout(refreshPagination, 350);
-        });
-
-        // 오피스 파일 불러오기 (HWPX / DOCX / XLSX)
-        document.getElementById('input-open-office').addEventListener('change', async (e) => {
-          const file = e.target.files && e.target.files[0];
-          if (!file) return;
-          try {
-            assertEnginesReady();
-            const ext = file.name.split('.').pop().toLowerCase();
-            const buf = await file.arrayBuffer();
-
-            if (ext === 'hwpx') {
-              const parsed = await window.HwpxNativeEngine.parseHwpx(buf);
-              editorEl.innerHTML = parsed.html || '<p></p>';
-              showBanner(`HWPX 문서를 불러왔습니다 (${parsed.blocks.length}개 블록).`, 'success');
-            } else if (ext === 'docx') {
-              if (!window.mammoth) throw new Error('mammoth.js가 로드되지 않았습니다.');
-              const res = await window.mammoth.convertToHtml({ arrayBuffer: buf });
-              editorEl.innerHTML = res.value || '<p></p>';
-              showBanner('DOCX 문서를 불러왔습니다.', 'success');
-            } else if (ext === 'xlsx') {
-              if (!window.XLSX) throw new Error('SheetJS(xlsx)가 로드되지 않았습니다.');
-              const wb = window.XLSX.read(buf, { type: 'array' });
-              const firstSheet = wb.Sheets[wb.SheetNames[0]];
-              const html = window.XLSX.utils.sheet_to_html(firstSheet);
-              editorEl.innerHTML = `<h3>${wb.SheetNames[0]}</h3>${html}`;
-              showBanner('XLSX 시트를 표로 불러왔습니다.', 'success');
-            }
-            refreshPagination();
-          } catch (err) {
-            showBanner(`문서 열기 실패: ${err.message}`, 'error');
-          } finally {
-            e.target.value = '';
-          }
-        });
-
-        // DOCX 내보내기
-        document.getElementById('btn-export-docx').addEventListener('click', async () => {
-          try {
-            assertEnginesReady();
-            const blocks = window.EditorPaginationCore.serializeEditorBlocks(editorEl);
-            const blob = await window.MultilingualPdfEngine.buildMultilingualDOCX([{ blocks }]);
-            await saveBlobOrBytes(
-              blob,
-              `DocuStudio_v${appState.meta.version}.docx`,
-              'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-              'Word Document',
-              'docx'
-            );
-          } catch (err) {
-            showBanner(`DOCX 내보내기 실패: ${err.message}`, 'error');
-          }
-        });
-
-        // HWPX 내보내기
-        document.getElementById('btn-export-hwpx').addEventListener('click', async () => {
-          try {
-            assertEnginesReady();
-            const blocks = window.EditorPaginationCore.serializeEditorBlocks(editorEl);
-            const blob = await window.HwpxNativeEngine.buildHwpx(blocks, {
-              title: '도큐스튜디오 문서',
-              creator: `DocuStudio v${appState.meta.version}`
-            });
-            await saveBlobOrBytes(blob, `DocuStudio_v${appState.meta.version}.hwpx`, 'application/hwp+zip', 'HWPX Document', 'hwpx');
-          } catch (err) {
-            showBanner(`HWPX 내보내기 실패: ${err.message}`, 'error');
-          }
-        });
-
-        // PPTX 내보내기
-        document.getElementById('btn-export-pptx').addEventListener('click', async () => {
-          try {
-            assertEnginesReady();
-            if (!window.PptxGenJS) throw new Error('PptxGenJS 라이브러리가 로드되지 않았습니다.');
-            const blocks = window.EditorPaginationCore.serializeEditorBlocks(editorEl);
-            const pptx = new window.PptxGenJS();
-            pptx.author = `DocuStudio v${appState.meta.version}`;
-
-            let slide = pptx.addSlide();
-            let yPos = 0.6;
-            blocks.forEach((b) => {
-              if (b.type === 'pageBreak' || yPos > 4.8) {
-                slide = pptx.addSlide();
-                yPos = 0.6;
-                if (b.type === 'pageBreak') return;
-              }
-              if (b.type === 'table') {
-                slide.addTable(b.rows, { x: 0.6, y: yPos, w: 8.8, fontSize: 11, border: { pt: 1, color: 'CBD5E1' } });
-                yPos += Math.min(3.0, b.rows.length * 0.4 + 0.3);
-              } else {
-                slide.addText(b.text, {
-                  x: 0.6,
-                  y: yPos,
-                  w: 8.8,
-                  h: 0.5,
-                  fontSize: b.tag === 'h2' ? 22 : (b.tag === 'h3' ? 17 : 13),
-                  bold: b.bold,
-                  align: b.align === 'justify' ? 'left' : b.align
-                });
-                yPos += 0.55;
-              }
-            });
-
-            const blob = await pptx.write({ outputType: 'blob' });
-            await saveBlobOrBytes(
-              blob,
-              `DocuStudio_v${appState.meta.version}.pptx`,
-              'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-              'PowerPoint Presentation',
-              'pptx'
-            );
-          } catch (err) {
-            showBanner(`PPTX 내보내기 실패: ${err.message}`, 'error');
-          }
-        });
-
-        // PDF 다국어 추출 & OCR 실행
-        document.getElementById('btn-run-pdf-extract').addEventListener('click', async () => {
-          const fileInput = document.getElementById('input-pdf-extract');
-          const file = fileInput.files && fileInput.files[0];
-          if (!file) {
-            showBanner('추출할 PDF 파일을 먼저 선택해 주세요.', 'error');
-            return;
-          }
-
-          const progressEl = document.getElementById('pdf-extract-progress');
-          const summaryEl = document.getElementById('pdf-extract-summary');
-          progressEl.classList.remove('hidden');
-          summaryEl.classList.add('hidden');
-
-          try {
-            assertEnginesReady();
-            if (!window.pdfjsLib) throw new Error('pdf.js 라이브러리가 로드되지 않았습니다.');
-
-            const arrayBuffer = await file.arrayBuffer();
-            const pdfDoc = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-
-            const spaceRatio = parseFloat(document.getElementById('input-space-ratio').value) || 0.22;
-            const colRatio = parseFloat(document.getElementById('input-col-ratio').value) || 1.8;
-            const enableOcrFallback = document.getElementById('check-ocr-fallback').checked;
-            const ocrLangs = document.getElementById('input-ocr-langs').value.trim() || 'kor+eng+jpn+chi_sim';
-
-            const extracted = [];
-            let totalTables = 0;
-            let totalParas = 0;
-
-            for (let p = 1; p <= pdfDoc.numPages; p++) {
-              progressEl.textContent = `페이지 분석 중 (${p} / ${pdfDoc.numPages})...`;
-              const page = await pdfDoc.getPage(p);
-              const res = await window.MultilingualPdfEngine.extractMultilingualPage(page, {
-                spaceRatio,
-                colRatio,
-                enableOcrFallback,
-                ocrLangs,
-                onOcrProgress: ({ status, progress }) => {
-                  progressEl.textContent = `페이지 ${p}/${pdfDoc.numPages} OCR 수행 중 (${status}: ${Math.round(progress * 100)}%)`;
-                }
-              });
-              extracted.push(res);
-              totalTables += res.tableCount;
-              totalParas += res.paraCount;
-            }
-
-            appState.extractedPages = extracted;
-            document.getElementById('btn-pdf-to-editor').disabled = false;
-            document.getElementById('btn-pdf-to-docx').disabled = false;
-
-            const langs = [...new Set(extracted.map((p) => p.detectedLang))].join(', ');
-            progressEl.textContent = '추출이 완료되었습니다.';
-            summaryEl.innerHTML = `총 <strong>${extracted.length}페이지</strong> 추출 완료 · 문단 <strong>${totalParas}개</strong> · 표 <strong>${totalTables}개</strong> · 감지 언어: <strong>${langs}</strong>`;
-            summaryEl.classList.remove('hidden');
-            showBanner('PDF 다국어 추출이 완료되었습니다.', 'success');
-          } catch (err) {
-            progressEl.classList.add('hidden');
-            showBanner(`PDF 추출/OCR 실패: ${err.message}`, 'error');
-          }
-        });
-
-        document.getElementById('btn-pdf-to-editor').addEventListener('click', () => {
-          if (!appState.extractedPages.length) return;
-          const combinedHtml = appState.extractedPages
-            .map((p) => p.html)
-            .join('\n<div class="docu-page-break" data-block-type="pageBreak" contenteditable="false"><span>--- 페이지 나누기 (Page Break) ---</span></div>\n');
-          editorEl.innerHTML = combinedHtml;
-          switchTab('editor');
-          refreshPagination();
-          showBanner('추출된 PDF 내용을 에디터로 불러왔습니다.', 'success');
-        });
-
-        document.getElementById('btn-pdf-to-docx').addEventListener('click', async () => {
-          try {
-            assertEnginesReady();
-            const blob = await window.MultilingualPdfEngine.buildMultilingualDOCX(appState.extractedPages);
-            await saveBlobOrBytes(
-              blob,
-              `Extracted_DocuStudio_v${appState.meta.version}.docx`,
-              'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-              'Word Document',
-              'docx'
-            );
-          } catch (err) {
-            showBanner(`추출 결과 DOCX 저장 실패: ${err.message}`, 'error');
-          }
-        });
-
-        // PDF 책 제본 실행
-        document.getElementById('btn-build-booklet').addEventListener('click', async () => {
-          const fileInput = document.getElementById('input-pdf-booklet');
-          const file = fileInput.files && fileInput.files[0];
-          if (!file) {
-            showBanner('제본할 PDF 파일을 먼저 선택해 주세요.', 'error');
-            return;
-          }
-
-          try {
-            assertEnginesReady();
-            const bytes = await file.arrayBuffer();
-            const result = await window.MultilingualPdfEngine.buildBookletPDF(bytes, {
-              paperSize: document.getElementById('booklet-paper').value,
-              orientation: document.getElementById('booklet-orientation').value,
-              binding: document.getElementById('booklet-binding').value,
-              marginPt: parseFloat(document.getElementById('booklet-margin').value) || 18
-            });
-
-            const outEl = document.getElementById('booklet-result');
-            outEl.textContent = [
-              `원본 페이지: ${result.originalPages}p -> 패딩 후: ${result.paddedPages}p (빈 페이지 +${result.blankPagesAdded}p)`,
-              `출력 양면 시트 수: ${result.outputSheets}면`,
-              '시그니처 배치표:',
-              ...result.impositionPlan.map((s) => `  시트 ${s.sheet}: 앞면[${s.front.join(', ')}] / 뒷면[${s.back.join(', ')}]`)
-            ].join('\n');
-            outEl.classList.remove('hidden');
-
-            const baseName = file.name.replace(/\.pdf$/i, '');
-            await saveBlobOrBytes(result.bytes, `${baseName}_booklet.pdf`, 'application/pdf', 'PDF Document', 'pdf');
-          } catch (err) {
-            showBanner(`PDF 책 제본 실패: ${err.message}`, 'error');
-          }
-        });
-      }
-
-      window.addEventListener('DOMContentLoaded', async () => {
-        try {
-          await syncAppVersion();
-          assertEnginesReady();
-          bindEvents();
-          refreshPagination();
-        } catch (err) {
-          showBanner(`초기화 오류: ${err.message}`, 'error');
-        }
-      });
-    })();
-  </script>
 </body>
 </html>
