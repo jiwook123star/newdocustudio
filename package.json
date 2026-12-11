@@ -33,6 +33,7 @@
     "appId": "com.docustudio.office",
     "productName": "DocuStudio",
     "copyright": "Copyright © 2026 DocuStudio",
+    "npmRebuild": false,
     "directories": {
       "output": "dist"
     },
@@ -41,7 +42,8 @@
       "preload.js",
       "package.json",
       "src/**/*",
-      "node_modules/**/*"
+      "node_modules/**/*",
+      "!node_modules/canvas/**/*"
     ],
     "win": {
       "target": [
