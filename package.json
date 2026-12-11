@@ -1,7 +1,7 @@
 {
   "name": "docustudio",
   "productName": "도큐스튜디오 (DocuStudio)",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "도큐스튜디오 (DocuStudio) - 올인원 문서 오피스",
   "main": "main.js",
   "author": "DocuStudio Team",
@@ -46,13 +46,14 @@
       "!node_modules/canvas/**/*"
     ],
     "win": {
+      "verifyUpdateCodeSignature": false,
       "target": [
         {
           "target": "nsis",
           "arch": ["x64"]
         }
       ],
-      "artifactName": "${productName}-Setup-${version}.${ext}"
+      "artifactName": "\${productName}-Setup-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -66,8 +67,15 @@
     },
     "linux": {
       "target": ["AppImage"],
-      "artifactName": "${productName}-${version}.${ext}"
+      "artifactName": "\${productName}-${version}.${ext}"
     },
-    "publish": null
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "YOUR_GITHUB_ID",
+        "repo": "newdocustudio",
+        "releaseType": "release"
+      }
+    ]
   }
 }
