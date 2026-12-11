@@ -6,6 +6,8 @@
   const JAPANESE_REGEX = /[\u3040-\u30FF]/;
   const CHINESE_REGEX = /[\u4E00-\u9FFF]/;
   const RTL_REGEX = /[\u0590-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+  const LIST_PREFIX_REGEX = /^([•●◦▪▫■□◆◇▶▷\-–—*]|(\d{1,3}[.)])|([가-힣][.)])|(\([0-9가-힣a-zA-Z]{1,2}\))|([①-⑳])|※)\s*/;
+  const SENTENCE_END_REGEX = /[.!?。！？…]|[다요음함임됨]\.\s*$/;
 
   function escapeHtml(text) {
     return String(text || '')
@@ -28,19 +30,17 @@
 
   function normalizeText(str) {
     if (!str) return '';
-    return String(str).normalize('NFC');
+    return String(str)
+      .normalize('NFC')
+      .replace(/\u00A0/g, ' ')
+      .replace(/[\u200B-\u200D\uFEFF]/g, '');
   }
 
   function detectDominantLanguage(text) {
     const sample = normalizeText(text);
     if (!sample.trim()) return 'unknown';
 
-    let ko = 0;
-    let ja = 0;
-    let zh = 0;
-    let rtl = 0;
-    let latin = 0;
-
+    let ko = 0, ja = 0, zh = 0, rtl = 0, latin = 0;
     for (let i = 0; i < sample.length; i++) {
       const ch = sample[i];
       if (HANGUL_REGEX.test(ch)) ko++;
@@ -68,6 +68,49 @@
     return rtlMatches > 0 && rtlMatches >= ltrMatches;
   }
 
+  /**
+   * PDF 가짜 볼드/그림자(동일 문자를 0.8pt 이내에 중복 배치) 제거
+   */
+  function deduplicateOverlappingItems(items) {
+    const kept = [];
+    for (const item of items) {
+      let duplicate = null;
+      for (let i = kept.length - 1; i >= Math.max(0, kept.length - 12); i--) {
+        const prev = kept[i];
+        if (
+          prev.str === item.str &&
+          Math.abs(prev.x - item.x) <= 0.9 &&
+          Math.abs(prev.y - item.y) <= 0.9
+        ) {
+          duplicate = prev;
+          break;
+        }
+      }
+      if (duplicate) {
+        duplicate.bold = true;
+      } else {
+        kept.push(item);
+      }
+    }
+    return kept;
+  }
+
+  /**
+   * 깨진 인코딩(ToUnicode 누락, PUA 문자 다량 포함) 여부 감지
+   */
+  function isGarbledOrSparse(items) {
+    const joined = items.map((it) => it.str).join('').replace(/\s+/g, '');
+    if (joined.length < 12) return true;
+    let badCount = 0;
+    for (let i = 0; i < joined.length; i++) {
+      const code = joined.charCodeAt(i);
+      if (code === 0xFFFD || (code >= 0xE000 && code <= 0xF8FF)) {
+        badCount++;
+      }
+    }
+    return badCount / joined.length > 0.25;
+  }
+
   function shouldInsertSpace(prevText, nextText, gap, avgCharWidth, spaceRatio) {
     if (!prevText || !nextText) return false;
     if (/\s$/.test(prevText) || /^\s/.test(nextText)) return false;
@@ -76,43 +119,136 @@
     const nextFirst = nextText[0];
     const bothCjk = CJK_REGEX.test(prevLast) && CJK_REGEX.test(nextFirst);
 
-    // CJK 문자는 자간이 좁으므로 임계값을 약간 높여 불필요한 띄어쓰기 방지
-    const effectiveRatio = bothCjk ? Math.max(spaceRatio * 1.45, 0.32) : spaceRatio;
+    if (/[([{"'“‘]/.test(prevLast) || /[.,;:!?)\]}"'”’%]/.test(nextFirst)) {
+      return gap > avgCharWidth * Math.max(spaceRatio * 1.8, 0.45);
+    }
+
+    const effectiveRatio = bothCjk ? Math.max(spaceRatio * 1.5, 0.34) : spaceRatio;
     return gap > avgCharWidth * effectiveRatio;
   }
 
-  function groupItemsIntoLines(items, yTolerance) {
+  function groupItemsIntoLines(items) {
     const sorted = items.slice().sort((a, b) => {
-      if (Math.abs(b.y - a.y) > yTolerance) return b.y - a.y;
+      if (Math.abs(b.y - a.y) > 2.2) return b.y - a.y;
       return a.x - b.x;
     });
 
     const lines = [];
     for (const item of sorted) {
-      let matchedLine = null;
-      for (let i = lines.length - 1; i >= Math.max(0, lines.length - 5); i--) {
-        if (Math.abs(lines[i].y - item.y) <= Math.max(yTolerance, item.fontSize * 0.45)) {
-          matchedLine = lines[i];
+      let matched = null;
+      for (let i = lines.length - 1; i >= Math.max(0, lines.length - 6); i--) {
+        const tol = Math.max(2.5, Math.min(lines[i].maxFontSize, item.fontSize) * 0.48);
+        if (Math.abs(lines[i].y - item.y) <= tol) {
+          matched = lines[i];
           break;
         }
       }
-      if (!matchedLine) {
-        matchedLine = {
+      if (!matched) {
+        lines.push({
           y: item.y,
           maxFontSize: item.fontSize,
           items: [item]
-        };
-        lines.push(matchedLine);
+        });
       } else {
-        matchedLine.items.push(item);
-        matchedLine.maxFontSize = Math.max(matchedLine.maxFontSize, item.fontSize);
+        matched.items.push(item);
+        matched.y = (matched.y * (matched.items.length - 1) + item.y) / matched.items.length;
+        matched.maxFontSize = Math.max(matched.maxFontSize, item.fontSize);
       }
     }
 
-    lines.forEach((line) => {
-      line.items.sort((a, b) => a.x - b.x);
-    });
+    lines.sort((a, b) => b.y - a.y);
+    lines.forEach((line) => line.items.sort((a, b) => a.x - b.x));
     return lines;
+  }
+
+  /**
+   * 2단(Multi-Column) 레이아웃 감지 및 영역 분리
+   */
+  function splitTwoColumnRegions(items, pageWidthPt) {
+    if (items.length < 24 || pageWidthPt < 300) {
+      return [{ items, xMin: 0, xMax: pageWidthPt }];
+    }
+
+    const centerMin = pageWidthPt * 0.44;
+    const centerMax = pageWidthPt * 0.56;
+    const midX = pageWidthPt * 0.5;
+
+    const topBanner = [];
+    const leftCol = [];
+    const rightCol = [];
+    const bottomFooter = [];
+
+    const allLines = groupItemsIntoLines(items);
+    let leftLineCount = 0;
+    let rightLineCount = 0;
+    let crossingLineCount = 0;
+
+    allLines.forEach((line) => {
+      const minX = Math.min(...line.items.map((it) => it.x));
+      const maxX = Math.max(...line.items.map((it) => it.x + it.width));
+      const spansCenter = line.items.some((it) => it.x < centerMin && (it.x + it.width) > centerMax);
+      const hasLeft = minX < centerMin;
+      const hasRight = maxX > centerMax;
+
+      if (spansCenter) {
+        crossingLineCount++;
+      } else if (hasLeft && !hasRight) {
+        leftLineCount++;
+      } else if (!hasLeft && hasRight) {
+        rightLineCount++;
+      } else if (hasLeft && hasRight) {
+        // 좌우에 모두 세그먼트가 있고 중앙에 뚜렷한 빈 공간(gutter)이 있는지 확인
+        const leftEnd = Math.max(...line.items.filter((it) => it.x + it.width <= midX + 8).map((it) => it.x + it.width), 0);
+        const rightStart = Math.min(...line.items.filter((it) => it.x >= midX - 8).map((it) => it.x), pageWidthPt);
+        if (rightStart - leftEnd >= 12) {
+          leftLineCount++;
+          rightLineCount++;
+        } else {
+          crossingLineCount++;
+        }
+      }
+    });
+
+    const isTwoColumn = leftLineCount >= 5 && rightLineCount >= 5 && crossingLineCount <= Math.max(4, allLines.length * 0.25);
+    if (!isTwoColumn) {
+      return [{ items, xMin: 0, xMax: pageWidthPt }];
+    }
+
+    // 2단 시작/끝 Y 경계 계산
+    let colStartY = -Infinity;
+    let colEndY = Infinity;
+    const bodyLines = [];
+
+    allLines.forEach((line) => {
+      const spansCenter = line.items.some((it) => it.x < centerMin && (it.x + it.width) > centerMax);
+      if (!spansCenter) {
+        bodyLines.push(line);
+        if (line.y > colStartY) colStartY = line.y;
+        if (line.y < colEndY) colEndY = line.y;
+      }
+    });
+
+    allLines.forEach((line) => {
+      const spansCenter = line.items.some((it) => it.x < centerMin && (it.x + it.width) > centerMax);
+      if (spansCenter && line.y >= colStartY - 2) {
+        topBanner.push(...line.items);
+      } else if (spansCenter && line.y <= colEndY + 2) {
+        bottomFooter.push(...line.items);
+      } else {
+        line.items.forEach((it) => {
+          const itemMid = it.x + it.width / 2;
+          if (itemMid < midX) leftCol.push(it);
+          else rightCol.push(it);
+        });
+      }
+    });
+
+    const regions = [];
+    if (topBanner.length) regions.push({ items: topBanner, xMin: 0, xMax: pageWidthPt });
+    if (leftCol.length) regions.push({ items: leftCol, xMin: 0, xMax: midX });
+    if (rightCol.length) regions.push({ items: rightCol, xMin: midX, xMax: pageWidthPt });
+    if (bottomFooter.length) regions.push({ items: bottomFooter, xMin: 0, xMax: pageWidthPt });
+    return regions;
   }
 
   function analyzeLineSegments(line, spaceRatio, colRatio) {
@@ -139,7 +275,7 @@
       const gap = item.x - current.xEnd;
       const baseCharW = Math.max((current.avgCharWidth + charWidth) / 2, item.fontSize * 0.45, 4);
 
-      if (gap >= baseCharW * colRatio) {
+      if (gap >= baseCharW * colRatio && gap >= 12) {
         segments.push(current);
         current = {
           xStart: item.x,
@@ -161,99 +297,201 @@
       }
     }
 
-    if (current) {
-      segments.push(current);
-    }
+    if (current) segments.push(current);
 
-    return segments.map((seg) => ({
-      ...seg,
-      text: normalizeText(seg.text).replace(/[ \t]+/g, ' ').trim()
-    })).filter((seg) => seg.text.length > 0);
+    return segments
+      .map((seg) => ({
+        ...seg,
+        text: normalizeText(seg.text).replace(/[ \t]+/g, ' ').trim()
+      }))
+      .filter((seg) => seg.text.length > 0);
   }
 
-  function classifyBlocks(analyzedLines, pageWidthPt) {
+  /**
+   * 표 후보 행들의 X좌표 클러스터링으로 고정 열(Column Anchor) 계산 및 빈 셀 매칭
+   */
+  function buildAlignedTableBlock(tableLines) {
+    const allStarts = [];
+    tableLines.forEach((line) => {
+      line.segments.forEach((seg) => allStarts.push(seg.xStart));
+    });
+    allStarts.sort((a, b) => a - b);
+
+    const anchors = [];
+    const clusterTol = 22;
+    allStarts.forEach((x) => {
+      const existing = anchors.find((a) => Math.abs(a.center - x) <= clusterTol);
+      if (existing) {
+        existing.sum += x;
+        existing.count += 1;
+        existing.center = existing.sum / existing.count;
+      } else {
+        anchors.push({ sum: x, count: 1, center: x });
+      }
+    });
+    anchors.sort((a, b) => a.center - b.center);
+
+    const colCount = Math.max(2, anchors.length);
+    const rows = tableLines.map((line) => {
+      const rowCells = new Array(colCount).fill('');
+      line.segments.forEach((seg) => {
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        for (let c = 0; c < anchors.length; c++) {
+          const dist = Math.abs(seg.xStart - anchors[c].center);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestIdx = c;
+          }
+        }
+        rowCells[bestIdx] = rowCells[bestIdx]
+          ? `${rowCells[bestIdx]} ${seg.text}`
+          : seg.text;
+      });
+      return rowCells;
+    });
+
+    return { type: 'table', rows };
+  }
+
+  function mergeParagraphLines(pLines, regionWidth, regionXMin, medianFont) {
+    if (!pLines.length) return [];
+    const merged = [];
+
+    for (let i = 0; i < pLines.length; i++) {
+      const cur = pLines[i];
+      const seg = cur.segments[0];
+      const text = seg.text;
+      const rtl = isRtlLine(text);
+
+      const leftMargin = Math.max(0, seg.xStart - regionXMin);
+      const rightMargin = Math.max(0, (regionXMin + regionWidth) - seg.xEnd);
+
+      let align = rtl ? 'right' : 'left';
+      if (Math.abs(leftMargin - rightMargin) < regionWidth * 0.08 && leftMargin > regionWidth * 0.14 && (seg.xEnd - seg.xStart) < regionWidth * 0.72) {
+        align = 'center';
+      } else if (!rtl && leftMargin > regionWidth * 0.45 && rightMargin < regionWidth * 0.15) {
+        align = 'right';
+      }
+
+      let tag = 'p';
+      if (seg.fontSize >= medianFont * 1.42 && text.length < 110) {
+        tag = 'h2';
+      } else if ((seg.fontSize >= medianFont * 1.18 || (seg.bold && seg.fontSize >= medianFont * 1.06)) && text.length < 120) {
+        tag = 'h3';
+      }
+
+      const prevBlock = merged.length ? merged[merged.length - 1] : null;
+      let shouldMerge = false;
+
+      if (prevBlock && prevBlock.type === 'paragraph' && prevBlock.tag === 'p' && tag === 'p') {
+        const yGap = prevBlock._lastY - cur.y;
+        const lineHeight = Math.max(prevBlock.fontSize, seg.fontSize) * 1.2;
+        const sameAlign = prevBlock.align === align && prevBlock.rtl === rtl;
+        const similarFont = Math.abs(prevBlock.fontSize - seg.fontSize) <= 1.5;
+        const startsList = LIST_PREFIX_REGEX.test(text);
+        const prevEndsSentence = SENTENCE_END_REGEX.test(prevBlock.text.trim());
+        const prevLineRatio = prevBlock._lastLineWidth / Math.max(1, regionWidth);
+        const strongIndent = (seg.xStart - prevBlock._firstX) > seg.fontSize * 1.4;
+
+        if (
+          sameAlign &&
+          similarFont &&
+          !startsList &&
+          !strongIndent &&
+          yGap > 0 &&
+          yGap <= lineHeight * 1.65 &&
+          (!prevEndsSentence || prevLineRatio >= 0.72)
+        ) {
+          shouldMerge = true;
+        }
+      }
+
+      if (shouldMerge) {
+        const prevText = prevBlock.text;
+        if (/[A-Za-z]-$/.test(prevText) && /^[a-z]/.test(text)) {
+          prevBlock.text = prevText.slice(0, -1) + text;
+        } else {
+          const prevLast = prevText[prevText.length - 1] || '';
+          const nextFirst = text[0] || '';
+          const joiner = (CJK_REGEX.test(prevLast) && CJK_REGEX.test(nextFirst) && prevText.length > 0 && !/\s$/.test(prevText)) ? ' ' : ' ';
+          prevBlock.text = `${prevText}${joiner}${text}`;
+        }
+        prevBlock._lastY = cur.y;
+        prevBlock._lastLineWidth = seg.xEnd - seg.xStart;
+      } else {
+        merged.push({
+          type: 'paragraph',
+          tag,
+          text,
+          fontSize: Math.round(seg.fontSize * 10) / 10,
+          bold: seg.bold || tag !== 'p',
+          align,
+          rtl,
+          _lastY: cur.y,
+          _firstX: seg.xStart,
+          _lastLineWidth: seg.xEnd - seg.xStart
+        });
+      }
+    }
+
+    return merged.map(({ _lastY, _firstX, _lastLineWidth, ...clean }) => clean);
+  }
+
+  function classifyRegionBlocks(analyzedLines, regionWidth, regionXMin, medianFont) {
     const blocks = [];
     let tableBuffer = [];
+    let paraBuffer = [];
+
+    const flushParas = () => {
+      if (!paraBuffer.length) return;
+      blocks.push(...mergeParagraphLines(paraBuffer, regionWidth, regionXMin, medianFont));
+      paraBuffer = [];
+    };
 
     const flushTable = () => {
       if (!tableBuffer.length) return;
-      if (tableBuffer.length === 1 && tableBuffer[0].segments.length < 2) {
-        const seg = tableBuffer[0].segments[0];
-        blocks.push({
-          type: 'paragraph',
-          tag: 'p',
-          text: seg.text,
-          fontSize: seg.fontSize,
-          bold: seg.bold,
-          align: 'left',
-          rtl: isRtlLine(seg.text)
+      // 1행짜리 2열은 단순 좌우 머리말/쪽번호일 가능성이 높으므로 2행 이상이거나 3열 이상일 때만 표로 인정
+      if (tableBuffer.length === 1 && tableBuffer[0].segments.length < 3) {
+        const mergedText = tableBuffer[0].segments.map((s) => s.text).join('   ');
+        const first = tableBuffer[0].segments[0];
+        const last = tableBuffer[0].segments[tableBuffer[0].segments.length - 1];
+        paraBuffer.push({
+          y: tableBuffer[0].y,
+          segments: [{
+            ...first,
+            xEnd: last.xEnd,
+            text: mergedText
+          }]
         });
       } else {
-        const colCount = Math.max(...tableBuffer.map((row) => row.segments.length));
-        const rows = tableBuffer.map((row) => {
-          const cells = row.segments.map((s) => s.text);
-          while (cells.length < colCount) cells.push('');
-          return cells;
-        });
-        blocks.push({
-          type: 'table',
-          rows
-        });
+        flushParas();
+        blocks.push(buildAlignedTableBlock(tableBuffer));
       }
       tableBuffer = [];
     };
-
-    const allFontSizes = analyzedLines
-      .flatMap((l) => l.segments.map((s) => s.fontSize))
-      .filter((n) => n > 0);
-    const medianFont = allFontSizes.length
-      ? allFontSizes.slice().sort((a, b) => a - b)[Math.floor(allFontSizes.length / 2)]
-      : 11;
 
     for (let i = 0; i < analyzedLines.length; i++) {
       const line = analyzedLines[i];
       if (!line.segments.length) continue;
 
       if (line.segments.length >= 2) {
+        // 바로 직전 표 행과 세로 간격이 너무 멀면 별도 표로 분리
+        if (tableBuffer.length > 0) {
+          const prevY = tableBuffer[tableBuffer.length - 1].y;
+          if (prevY - line.y > medianFont * 3.8) {
+            flushTable();
+          }
+        }
         tableBuffer.push(line);
-        continue;
+      } else {
+        flushTable();
+        paraBuffer.push(line);
       }
-
-      flushTable();
-
-      const seg = line.segments[0];
-      const text = seg.text;
-      const rtl = isRtlLine(text);
-
-      // 정렬 추정
-      const leftMargin = seg.xStart;
-      const rightMargin = Math.max(0, pageWidthPt - seg.xEnd);
-      let align = rtl ? 'right' : 'left';
-      if (Math.abs(leftMargin - rightMargin) < pageWidthPt * 0.08 && leftMargin > pageWidthPt * 0.14) {
-        align = 'center';
-      } else if (!rtl && leftMargin > pageWidthPt * 0.45 && rightMargin < pageWidthPt * 0.15) {
-        align = 'right';
-      }
-
-      let tag = 'p';
-      if (seg.fontSize >= medianFont * 1.45 && text.length < 120) {
-        tag = 'h2';
-      } else if ((seg.fontSize >= medianFont * 1.2 || (seg.bold && seg.fontSize >= medianFont * 1.08)) && text.length < 140) {
-        tag = 'h3';
-      }
-
-      blocks.push({
-        type: 'paragraph',
-        tag,
-        text,
-        fontSize: Math.round(seg.fontSize * 10) / 10,
-        bold: seg.bold || tag !== 'p',
-        align,
-        rtl
-      });
     }
 
     flushTable();
+    flushParas();
     return blocks;
   }
 
@@ -275,7 +513,7 @@
       const styles = [];
       if (block.align) styles.push(`text-align:${block.align}`);
       if (block.rtl) styles.push('direction:rtl');
-      if (block.fontSize && tag === 'p') styles.push(`font-size:${Math.max(10, Math.min(28, Math.round(block.fontSize)))}px`);
+      if (block.fontSize && tag === 'p') styles.push(`font-size:${Math.max(11, Math.min(26, Math.round(block.fontSize * 1.25)))}px`);
       const styleAttr = styles.length ? ` style="${styles.join(';')}"` : '';
       const dirAttr = block.rtl ? ' dir="rtl"' : '';
       const inner = block.bold && tag === 'p'
@@ -296,6 +534,8 @@
     canvas.width = Math.ceil(viewport.width);
     canvas.height = Math.ceil(viewport.height);
     const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     await page.render({ canvasContext: ctx, viewport }).promise;
 
@@ -311,17 +551,17 @@
     });
 
     const rawText = normalizeText((result && result.data && result.data.text) || '');
-    const lines = rawText
-      .split(/\r?\n/)
-      .map((line) => line.trim())
+    const paragraphs = rawText
+      .split(/\n{2,}/)
+      .map((para) => para.replace(/\r?\n/g, ' ').replace(/\s{2,}/g, ' ').trim())
       .filter(Boolean);
 
-    return lines.map((line) => {
-      const rtl = isRtlLine(line);
+    return paragraphs.map((text) => {
+      const rtl = isRtlLine(text);
       return {
         type: 'paragraph',
         tag: 'p',
-        text: line,
+        text,
         fontSize: 11,
         bold: false,
         align: rtl ? 'right' : 'left',
@@ -331,7 +571,7 @@
   }
 
   /**
-   * 다국어 PDF 페이지 텍스트/표 추출 및 스캔 OCR 폴백
+   * 정밀 다국어 PDF 페이지 텍스트/표/다단 추출 및 하이브리드 OCR 폴백
    */
   async function extractMultilingualPage(page, options = {}) {
     if (!page || typeof page.getViewport !== 'function') {
@@ -341,6 +581,7 @@
     const spaceRatio = typeof options.spaceRatio === 'number' ? options.spaceRatio : 0.22;
     const colRatio = typeof options.colRatio === 'number' ? options.colRatio : 1.8;
     const enableOcrFallback = Boolean(options.enableOcrFallback);
+    const forceOcr = Boolean(options.forceOcr);
     const ocrLangs = options.ocrLangs || 'kor+eng+jpn+chi_sim';
     const onOcrProgress = typeof options.onOcrProgress === 'function' ? options.onOcrProgress : null;
 
@@ -363,41 +604,57 @@
           width: item.width || str.length * fontSize * 0.55,
           height: item.height || fontSize,
           fontSize,
-          bold: /bold|black|heavy|demi/i.test(fontName)
+          bold: /bold|black|heavy|demi|semibold/i.test(fontName)
         };
       })
       .filter(Boolean);
 
+    const dedupedItems = deduplicateOverlappingItems(rawItems);
     let blocks = [];
+    let ocrUsed = false;
+    let layoutMode = 'single-column';
 
-    if (rawItems.length === 0 && enableOcrFallback) {
+    if (forceOcr || (enableOcrFallback && (dedupedItems.length === 0 || isGarbledOrSparse(dedupedItems)))) {
       blocks = await runOcrFallback(page, ocrLangs, onOcrProgress);
-    } else if (rawItems.length > 0) {
-      const groupedLines = groupItemsIntoLines(rawItems, 3.0);
-      const analyzedLines = groupedLines.map((line) => ({
-        y: line.y,
-        segments: analyzeLineSegments(line, spaceRatio, colRatio)
-      }));
-      blocks = classifyBlocks(analyzedLines, widthPt);
+      ocrUsed = true;
+      layoutMode = 'ocr';
+    } else if (dedupedItems.length > 0) {
+      const allSizes = dedupedItems.map((it) => it.fontSize).sort((a, b) => a - b);
+      const medianFont = allSizes[Math.floor(allSizes.length / 2)] || 11;
+
+      const regions = splitTwoColumnRegions(dedupedItems, widthPt);
+      if (regions.length > 1) layoutMode = 'multi-column';
+
+      regions.forEach((region) => {
+        const groupedLines = groupItemsIntoLines(region.items);
+        const analyzedLines = groupedLines.map((line) => ({
+          y: line.y,
+          segments: analyzeLineSegments(line, spaceRatio, colRatio)
+        }));
+        const regionBlocks = classifyRegionBlocks(
+          analyzedLines,
+          region.xMax - region.xMin,
+          region.xMin,
+          medianFont
+        );
+        blocks.push(...regionBlocks);
+      });
     }
 
-    const fullText = blocks.map((b) => (b.type === 'table'
-      ? b.rows.map((r) => r.join(' ')).join(' ')
-      : b.text)).join('\n');
-
-    const tableCount = blocks.filter((b) => b.type === 'table').length;
-    const paraCount = blocks.filter((b) => b.type === 'paragraph').length;
-    const detectedLang = detectDominantLanguage(fullText);
-    const html = blocksToHtml(blocks);
+    const fullText = blocks
+      .map((b) => (b.type === 'table' ? b.rows.map((r) => r.join(' ')).join(' ') : b.text))
+      .join('\n');
 
     return {
       widthPt,
       heightPt,
       blocks,
-      html,
-      tableCount,
-      paraCount,
-      detectedLang
+      html: blocksToHtml(blocks),
+      tableCount: blocks.filter((b) => b.type === 'table').length,
+      paraCount: blocks.filter((b) => b.type === 'paragraph').length,
+      detectedLang: detectDominantLanguage(fullText),
+      ocrUsed,
+      layoutMode
     };
   }
 
@@ -410,10 +667,13 @@
 
   function buildDocxParagraphXml(block) {
     const jc = alignToDocxJc(block.align);
+    const isH1 = block.tag === 'h1';
     const isH2 = block.tag === 'h2';
     const isH3 = block.tag === 'h3';
-    const halfPts = isH2 ? 32 : (isH3 ? 26 : Math.round((block.fontSize || 11) * 2));
-    const boldTag = (block.bold || isH2 || isH3) ? '<w:b/><w:bCs/>' : '';
+    const halfPts = isH1 ? 38 : (isH2 ? 32 : (isH3 ? 26 : Math.round((block.fontSize || 11) * 2)));
+    const boldTag = (block.bold || isH1 || isH2 || isH3) ? '<w:b/><w:bCs/>' : '';
+    const italicTag = block.italic ? '<w:i/><w:iCs/>' : '';
+    const underlineTag = block.underline ? '<w:u w:val="single"/>' : '';
     const bidiTag = block.rtl ? '<w:bidi/>' : '';
     const rtlRunTag = block.rtl ? '<w:rtl/>' : '';
     const text = escapeXml(normalizeText(block.text || ''));
@@ -425,6 +685,8 @@
       '<w:rPr>',
       '<w:rFonts w:ascii="Noto Sans" w:hAnsi="Noto Sans" w:eastAsia="맑은 고딕" w:cs="Tahoma"/>',
       boldTag,
+      italicTag,
+      underlineTag,
       rtlRunTag,
       `<w:sz w:val="${halfPts}"/><w:szCs w:val="${halfPts}"/>`,
       '</w:rPr>',
@@ -443,7 +705,7 @@
       const cellsXml = cells.map((cellText) => {
         const text = escapeXml(normalizeText(cellText || ''));
         const rtl = isRtlLine(cellText);
-        const shading = rIdx === 0 ? '<w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/>' : '';
+        const shading = rIdx === 0 ? '<w:shd w:val="clear" w:color="auto" w:fill="EEF2FF"/>' : '';
         const boldTag = rIdx === 0 ? '<w:b/><w:bCs/>' : '';
         const bidiTag = rtl ? '<w:bidi/>' : '';
         return [
@@ -481,9 +743,6 @@
     ].join('');
   }
 
-  /**
-   * 다국어 페이지 배열을 JSZip 기반 표준 DOCX(Blob/Uint8Array)로 생성
-   */
   async function buildMultilingualDOCX(pages, options = {}) {
     if (!globalScope.JSZip) {
       throw new Error('JSZip 라이브러리가 로드되지 않아 DOCX를 생성할 수 없습니다.');
@@ -565,19 +824,80 @@
     wordFolder.file('styles.xml', stylesXml);
     wordFolder.folder('_rels').file('document.xml.rels', docRelsXml);
 
-    const outputType = options.outputType || 'blob';
     return zip.generateAsync({
-      type: outputType,
+      type: options.outputType || 'blob',
       mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       compression: 'DEFLATE'
     });
   }
 
   /**
-   * PDF 책 제본(Booklet / Saddle-Stitch) 엔진
-   * - 4의 배수 빈 페이지 패딩
-   * - 양면 인쇄·접지 순서 페이지 재배치 (좌철 LTR / 우철 RTL 지원)
-   * - 용지 규격(A4, A3, Letter), 가로/세로 시트 배치, 여백 옵션 지원
+   * 분철(권 분할) 및 책 제본(Booklet) 시그니처 배치표 계산 (미리보기 & PDF 빌드 공용)
+   */
+  function calculateBookletImposition(totalPages, options = {}) {
+    const binding = options.binding === 'right' ? 'right' : 'left';
+    const rawPerVol = parseInt(options.pagesPerVolume, 10) || 0; // 0이면 전체 1권
+    const pagesPerVol = rawPerVol > 0 ? Math.max(4, Math.ceil(rawPerVol / 4) * 4) : totalPages;
+
+    const volumes = [];
+    let cursor = 1;
+    let volIdx = 1;
+
+    while (cursor <= totalPages) {
+      const startPage = cursor;
+      const endPage = Math.min(totalPages, cursor + pagesPerVol - 1);
+      const actualCount = endPage - startPage + 1;
+      const paddedCount = Math.ceil(actualCount / 4) * 4;
+      const blankAdded = paddedCount - actualCount;
+      const sheetCount = paddedCount / 4;
+
+      const mapLocalToGlobal = (localNum) => {
+        if (localNum < 1 || localNum > actualCount) return null; // 빈 페이지 패딩
+        return startPage + localNum - 1;
+      };
+
+      const sheets = [];
+      for (let s = 0; s < sheetCount; s++) {
+        const outerRight = paddedCount - 2 * s;
+        const outerLeft = 2 * s + 1;
+        const innerLeft = 2 * s + 2;
+        const innerRight = paddedCount - 2 * s - 1;
+
+        const frontLocal = binding === 'right' ? [outerLeft, outerRight] : [outerRight, outerLeft];
+        const backLocal = binding === 'right' ? [innerRight, innerLeft] : [innerLeft, innerRight];
+
+        sheets.push({
+          sheetNum: s + 1,
+          front: [mapLocalToGlobal(frontLocal[0]), mapLocalToGlobal(frontLocal[1])],
+          back: [mapLocalToGlobal(backLocal[0]), mapLocalToGlobal(backLocal[1])]
+        });
+      }
+
+      volumes.push({
+        volumeIndex: volIdx,
+        startPage,
+        endPage,
+        actualCount,
+        paddedPages: paddedCount,
+        blankAdded,
+        sheets
+      });
+
+      cursor = endPage + 1;
+      volIdx += 1;
+    }
+
+    return {
+      totalPages,
+      binding,
+      pagesPerVolume: rawPerVol > 0 ? pagesPerVol : 0,
+      volumeCount: volumes.length,
+      volumes
+    };
+  }
+
+  /**
+   * PDF 책 제본 / 분철 PDF 생성 (단일권 PDF 또는 분철권별 PDF 배열 반환)
    */
   async function buildBookletPDF(pdfBytes, options = {}) {
     if (!globalScope.PDFLib) {
@@ -588,6 +908,7 @@
     const PAPER_SIZES_PT = {
       A4: { width: 595.28, height: 841.89 },
       A3: { width: 841.89, height: 1190.55 },
+      B5: { width: 498.9, height: 708.66 },
       LETTER: { width: 612, height: 792 }
     };
 
@@ -595,89 +916,86 @@
     const basePaper = PAPER_SIZES_PT[paperKey] || PAPER_SIZES_PT.A4;
     const orientation = options.orientation === 'portrait' ? 'portrait' : 'landscape';
     const marginPt = typeof options.marginPt === 'number' ? Math.max(0, options.marginPt) : 18;
-    const binding = options.binding === 'right' ? 'right' : 'left'; // left: 좌철(LTR), right: 우철(RTL)
+    const mode = options.mode === 'split-only' ? 'split-only' : 'booklet'; // booklet(중철) | split-only(단순 분철)
 
-    const sheetWidth = orientation === 'landscape' ? Math.max(basePaper.width, basePaper.height) : Math.min(basePaper.width, basePaper.height);
-    const sheetHeight = orientation === 'landscape' ? Math.min(basePaper.width, basePaper.height) : Math.max(basePaper.width, basePaper.height);
+    const sheetWidth = orientation === 'landscape'
+      ? Math.max(basePaper.width, basePaper.height)
+      : Math.min(basePaper.width, basePaper.height);
+    const sheetHeight = orientation === 'landscape'
+      ? Math.min(basePaper.width, basePaper.height)
+      : Math.max(basePaper.width, basePaper.height);
 
     const srcDoc = await PDFDocument.load(pdfBytes);
     const origCount = srcDoc.getPageCount();
-    if (origCount === 0) {
-      throw new Error('원본 PDF에 페이지가 없습니다.');
-    }
+    if (origCount === 0) throw new Error('원본 PDF에 페이지가 없습니다.');
 
-    // 4의 배수 패딩 계산
-    const paddedCount = Math.ceil(origCount / 4) * 4;
-    const blankAdded = paddedCount - origCount;
-    const sheetCount = paddedCount / 4;
-
-    const outDoc = await PDFDocument.create();
+    const plan = calculateBookletImposition(origCount, options);
     const srcPages = srcDoc.getPages();
-    const embeddedCache = new Map();
+    const volumeOutputs = [];
 
-    async function getEmbeddedPage(oneBasedIndex) {
-      if (oneBasedIndex < 1 || oneBasedIndex > origCount) return null; // 패딩 빈 페이지
-      if (!embeddedCache.has(oneBasedIndex)) {
-        const embedded = await outDoc.embedPage(srcPages[oneBasedIndex - 1]);
-        embeddedCache.set(oneBasedIndex, embedded);
+    for (const vol of plan.volumes) {
+      const outDoc = await PDFDocument.create();
+
+      if (mode === 'split-only') {
+        const indices = [];
+        for (let p = vol.startPage; p <= vol.endPage; p++) indices.push(p - 1);
+        const copied = await outDoc.copyPages(srcDoc, indices);
+        copied.forEach((pg) => outDoc.addPage(pg));
+      } else {
+        const embeddedCache = new Map();
+        const getEmbedded = async (pageNum) => {
+          if (!pageNum) return null;
+          if (!embeddedCache.has(pageNum)) {
+            embeddedCache.set(pageNum, await outDoc.embedPage(srcPages[pageNum - 1]));
+          }
+          return embeddedCache.get(pageNum);
+        };
+
+        const drawSlot = (sheetPage, embeddedPage, slotIndex) => {
+          if (!embeddedPage) return;
+          const halfW = sheetWidth / 2;
+          const slotX = slotIndex === 0 ? 0 : halfW;
+          const availW = Math.max(20, halfW - marginPt * 2);
+          const availH = Math.max(20, sheetHeight - marginPt * 2);
+          const scale = Math.min(availW / embeddedPage.width, availH / embeddedPage.height);
+          const drawW = embeddedPage.width * scale;
+          const drawH = embeddedPage.height * scale;
+          const x = slotX + marginPt + (availW - drawW) / 2;
+          const y = marginPt + (availH - drawH) / 2;
+          sheetPage.drawPage(embeddedPage, { x, y, width: drawW, height: drawH });
+        };
+
+        for (const sheet of vol.sheets) {
+          const frontSheet = outDoc.addPage([sheetWidth, sheetHeight]);
+          drawSlot(frontSheet, await getEmbedded(sheet.front[0]), 0);
+          drawSlot(frontSheet, await getEmbedded(sheet.front[1]), 1);
+
+          const backSheet = outDoc.addPage([sheetWidth, sheetHeight]);
+          drawSlot(backSheet, await getEmbedded(sheet.back[0]), 0);
+          drawSlot(backSheet, await getEmbedded(sheet.back[1]), 1);
+        }
       }
-      return embeddedCache.get(oneBasedIndex);
+
+      const bytes = await outDoc.save();
+      volumeOutputs.push({
+        volumeIndex: vol.volumeIndex,
+        startPage: vol.startPage,
+        endPage: vol.endPage,
+        bytes
+      });
     }
 
-    function drawSlot(sheetPage, embeddedPage, slotIndex) {
-      if (!embeddedPage) return;
-      const halfWidth = sheetWidth / 2;
-      const slotX = slotIndex === 0 ? 0 : halfWidth;
-      const availW = Math.max(20, halfWidth - marginPt * 2);
-      const availH = Math.max(20, sheetHeight - marginPt * 2);
-
-      const scale = Math.min(availW / embeddedPage.width, availH / embeddedPage.height);
-      const drawW = embeddedPage.width * scale;
-      const drawH = embeddedPage.height * scale;
-      const x = slotX + marginPt + (availW - drawW) / 2;
-      const y = marginPt + (availH - drawH) / 2;
-
-      sheetPage.drawPage(embeddedPage, { x, y, width: drawW, height: drawH });
-    }
-
-    const impositionPlan = [];
-
-    for (let s = 0; s < sheetCount; s++) {
-      // 좌철(LTR): Front=[P-2s, 2s+1], Back=[2s+2, P-2s-1]
-      // 우철(RTL): Front=[2s+1, P-2s], Back=[P-2s-1, 2s+2]
-      const outerRight = paddedCount - 2 * s;
-      const outerLeft = 2 * s + 1;
-      const innerLeft = 2 * s + 2;
-      const innerRight = paddedCount - 2 * s - 1;
-
-      const frontPair = binding === 'right' ? [outerLeft, outerRight] : [outerRight, outerLeft];
-      const backPair = binding === 'right' ? [innerRight, innerLeft] : [innerLeft, innerRight];
-
-      const frontSheet = outDoc.addPage([sheetWidth, sheetHeight]);
-      drawSlot(frontSheet, await getEmbeddedPage(frontPair[0]), 0);
-      drawSlot(frontSheet, await getEmbeddedPage(frontPair[1]), 1);
-
-      const backSheet = outDoc.addPage([sheetWidth, sheetHeight]);
-      drawSlot(backSheet, await getEmbeddedPage(backPair[0]), 0);
-      drawSlot(backSheet, await getEmbeddedPage(backPair[1]), 1);
-
-      impositionPlan.push({ sheet: s + 1, front: frontPair, back: backPair });
-    }
-
-    const pdfOutBytes = await outDoc.save();
     return {
-      bytes: pdfOutBytes,
-      originalPages: origCount,
-      paddedPages: paddedCount,
-      blankPagesAdded: blankAdded,
-      outputSheets: sheetCount * 2,
-      impositionPlan
+      plan,
+      volumeOutputs,
+      bytes: volumeOutputs[0].bytes // 단일권 하위 호환
     };
   }
 
   const engineApi = {
     extractMultilingualPage,
     buildMultilingualDOCX,
+    calculateBookletImposition,
     buildBookletPDF,
     detectDominantLanguage,
     normalizeText
