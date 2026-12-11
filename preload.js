@@ -10,5 +10,15 @@ contextBridge.exposeInMainWorld('docuStudioAPI', {
   openFile: (options) => ipcRenderer.invoke('dialog:open-file', options),
   getAssetPaths: () => ({
     pdfWorkerSrc: path.join(__dirname, 'node_modules', 'pdfjs-dist', 'build', 'pdf.worker.min.js')
-  })
+  }),
+  updater: {
+    check: () => ipcRenderer.invoke('updater:check'),
+    download: () => ipcRenderer.invoke('updater:download'),
+    install: () => ipcRenderer.invoke('updater:install'),
+    onStatus: (callback) => {
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on('updater:status', listener);
+      return () => ipcRenderer.removeListener('updater:status', listener);
+    }
+  }
 });
